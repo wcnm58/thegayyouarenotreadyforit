@@ -1,0 +1,17 @@
+# 系统与编辑器
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+
+# Agent / 本地项目数据
+.workbuddy/
+
+# 依赖与构建产物
+node_modules/
+dist/
+build/
+
+# 日志
+*.log
