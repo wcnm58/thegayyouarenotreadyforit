@@ -1,0 +1,746 @@
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace EmberCorridor
+{
+    /// <summary>
+    /// 通用弹道脚本：弓箭、火枪子弹、火炮炮弹、炸药、敌方子弹全部用它。
+    /// 行为由 WeaponDef 数据决定（速度、重力、溅射半径、寿命等）。
+    ///
+    /// 弹道与平台的规则（按玩法设计）：
+    /// - 玩家的箭 / 子弹 / 炮弹「穿过」所有平台和地面（不阻挡弹道）
+    /// - 穿过可破坏高台时累计破坏度（1 发 1 点，同一发不重复计数），高台不会挡子弹
+    /// - 炸药是抛物线投掷物，落到任意平台 / 地面 / 敌人 / 冰山上就爆炸
+    /// - 敌方子弹穿过平台，但会被岩土山挡住
+    /// 命中判定用 Physics2D.OverlapCircleNonAlloc，不依赖 Layer / Tag / Prefab。
+    /// </summary>
+    public class Projectile : MonoBehaviour
+    {
+        // 复用的检测缓冲区，避免每帧产生垃圾
+        private static readonly Collider2D[] HitBuffer = new Collider2D[24];
+        private static readonly Collider2D[] ExplodeBuffer = new Collider2D[48];
+
+        private Vector2 _velocity;
+        private float _gravityPerSec;
+        private float _damage;
+        private float _splashRadius;
+        private float _splashDamage;
+        private float _lifetime;
+        private float _hitRadius;
+        private bool _fromEnemy;
+        private ProjectileKind _kind;
+        private bool _ice;          // 冰系符文 ≥ 2：命中减速
+        private bool _chain;        // 雷系符文 ≥ 2：命中连锁
+        private BreakablePlatform _ignorePlat;   // 玩家脚下正踩着的那块高台（朝下打不会打碎自己的台子）
+        private readonly HashSet<BreakablePlatform> _hitPlats = new HashSet<BreakablePlatform>();
+        private bool _dead;
+
+        // ---- 符石（攻击 4 / 6 件当前武器强化）附加效果 ----
+        private float _radiusMul = 1f;           // 爆裂 4 件：爆炸范围倍率
+        private bool _stunSplash;                // 震爆 6 件：火炮溅射附带击退 + 眩晕
+        private bool _pierce;                    // 贯通 6 件：火枪子弹贯穿
+        private int _pierceLeft;                 // 还能再穿透几个敌人
+        private bool _doubleBomb;                // 爆裂 6 件：二次爆破
+        private bool _secondExplosion;           // 本次爆炸是二次爆破（不再继续分裂）
+        private readonly HashSet<Enemy> _hitEnemies = new HashSet<Enemy>();
+
+        // ---- 烟花炮：直线穿透 + 弹道遍历爆炸；路径命中与终点爆炸伤害均为基础伤害的 50% ----
+        /// <summary>烟花炮伤害系数：路径命中的范围伤害与终点 / 提前爆炸伤害都按基础伤害的 50% 结算。</summary>
+        public const float FireworkDamageMul = 0.5f;
+        private const float FireworkFinalRadiusMul = 1.25f;   // 终点爆炸范围比基础溅射半径大 25%
+        private bool _fireworkBurn;              // 满级被动：灼烧命中的敌人（每秒 5% 最大生命，3 秒）
+        private Vector2 _fwDir = Vector2.right;
+        private float _fwRemaining;
+        private float _fwTotalRange;
+        private readonly HashSet<Enemy> _fwHit = new HashSet<Enemy>();
+        private readonly List<Enemy> _fwFrameHits = new List<Enemy>();
+        private int _fwHitCount;
+        private int _fwBlastCount;
+        private bool _fwExploded;
+
+        // 抛物线（投掷物）模式：位置用解析公式计算，与 ThrowSolver 预览虚线完全一致
+        private bool _ballistic;
+        private Vector2 _origin;
+        private float _flightTime;
+        private float _elapsed;
+        private Vector2 _landing;       // 投掷落点（抛物线终点）
+        private bool _onGround;         // 落点是否在平台上；false = 掉出平台（飞出关卡后回收，不爆炸）
+
+        public ProjectileKind Kind { get { return _kind; } }
+        public float Damage { get { return _damage; } }
+        public bool IsFirework { get { return _kind == ProjectileKind.Firework; } }
+        /// <summary>烟花炮最远飞行距离（发射时快照）。</summary>
+        public float FireworkTotalRange { get { return _fwTotalRange; } }
+        /// <summary>烟花炮剩余飞行距离。</summary>
+        public float FireworkRemainingRange { get { return _fwRemaining; } }
+        /// <summary>烟花炮路径穿过的敌人次数（每个敌人每发只结算一次）。</summary>
+        public int FireworkHitCount { get { return _fwHitCount; } }
+        /// <summary>烟花炮已触发的爆炸次数（路径命中的范围爆炸 + 提前 / 射程终点爆炸）。</summary>
+        public int FireworkBlastCount { get { return _fwBlastCount; } }
+        public bool FireworkExploded { get { return _fwExploded; } }
+
+        private static readonly Color EnemyBulletColor = new Color(0.82f, 0.42f, 1f, 1f);
+
+        /// <summary>玩家发射的弹道。</summary>
+        public static Projectile Launch(WeaponDef def, Vector2 origin, Vector2 dir, bool fromEnemy, float damageMul = 1f,
+            bool ice = false, bool chain = false, BreakablePlatform ignorePlat = null,
+            float splashMul = 1f, float explodeRadiusMul = 1f, bool pierce = false, bool stunSplash = false, bool doubleBomb = false,
+            bool fireworkBurn = false)
+        {
+            GameObject go = new GameObject(fromEnemy ? "EnemyProjectile" : ("Projectile_" + def.id));
+            go.transform.position = new Vector3(origin.x, origin.y, 0f);
+
+            SpriteRenderer sr = go.AddComponent<SpriteRenderer>();
+            sr.sprite = SpriteFactory.Square;
+            sr.sortingOrder = fromEnemy ? 6 : 5;
+            sr.color = ColorFor(def.kind, fromEnemy);
+            go.transform.localScale = SizeFor(def.kind);
+            ParentToRuntime(go);
+
+            Projectile p = go.AddComponent<Projectile>();
+            p._velocity = dir.normalized * def.projectileSpeed;
+            p._gravityPerSec = 9.81f * def.gravityScale;
+            p._damage = def.damage * damageMul;
+            p._splashRadius = def.splashRadius * Mathf.Max(0.05f, splashMul);
+            p._splashDamage = def.splashDamage * damageMul;
+            p._lifetime = def.lifetime;
+            p._hitRadius = def.projectileRadius;
+            p._fromEnemy = fromEnemy;
+            p._kind = def.kind;
+            p._ice = ice;
+            p._chain = chain;
+            p._ignorePlat = ignorePlat;
+            p._radiusMul = Mathf.Max(0.05f, explodeRadiusMul);
+            p._pierce = pierce;
+            p._pierceLeft = pierce ? 3 : 0;
+            p._stunSplash = stunSplash;
+            p._doubleBomb = doubleBomb;
+            p._fireworkBurn = fireworkBurn;
+            if (def.kind == ProjectileKind.Firework)
+            {
+                p._fwDir = dir.sqrMagnitude > 0.0001f ? dir.normalized : Vector2.right;
+                p._fwTotalRange = def.projectileSpeed * Mathf.Max(0.05f, def.lifetime);   // 最大射程（25.2 格）
+                p._fwRemaining = p._fwTotalRange;
+            }
+            return p;
+        }
+
+        /// <summary>敌人发射的子弹（紫色小方块，穿过平台，只伤害玩家，被岩土山阻挡）。</summary>
+        public static Projectile LaunchEnemy(Vector2 origin, Vector2 dir, float speed, float damage)
+        {
+            GameObject go = new GameObject("EnemyProjectile");
+            go.transform.position = new Vector3(origin.x, origin.y, 0f);
+
+            SpriteRenderer sr = go.AddComponent<SpriteRenderer>();
+            sr.sprite = SpriteFactory.Square;
+            sr.sortingOrder = 6;
+            sr.color = EnemyBulletColor;
+            go.transform.localScale = new Vector3(0.20f, 0.12f, 1f);
+            ParentToRuntime(go);
+
+            Projectile p = go.AddComponent<Projectile>();
+            p._velocity = dir.normalized * speed;
+            p._gravityPerSec = 0f;
+            p._damage = damage;
+            p._splashRadius = 0f;
+            p._splashDamage = 0f;
+            p._lifetime = 3f;
+            p._hitRadius = 0.14f;
+            p._fromEnemy = true;
+            p._kind = ProjectileKind.Bullet;
+            return p;
+        }
+
+        /// <summary>
+        /// 投掷物（炸药）旧入口：从 origin 沿抛物线飞到 landing（目标点即落点）。
+        /// 新逻辑请用 LaunchThrown(def, solution, ...)，由「经过准星的抛物线」解算而来。
+        /// </summary>
+        public static Projectile LaunchThrown(WeaponDef def, Vector2 origin, Vector2 landing, float damageMul = 1f,
+            bool ice = false, bool chain = false, float explodeRadiusMul = 1f, bool doubleBomb = false)
+        {
+            float gravity = 9.81f * Mathf.Max(0.05f, def.gravityScale);
+            return LaunchThrown(def, ThrowSolver.Direct(origin, landing, gravity), damageMul, ice, chain, explodeRadiusMul, doubleBomb);
+        }
+
+        /// <summary>
+        /// 投掷物（炸药）：按 ThrowSolver.Solution 的抛物线飞行：
+        /// 从出手点出发、经过准星、最后落在 landing（平台顶面）。
+        /// 飞行途中可以穿过平台（从下往上飞、或上升段穿过薄平台都不会爆炸），
+        /// 只有「正在下落且越过平台顶面」时才在平台上爆炸；碰到敌人 / 可攻击冰山也会就地爆炸。
+        /// </summary>
+        public static Projectile LaunchThrown(WeaponDef def, ThrowSolver.Solution sol, float damageMul = 1f,
+            bool ice = false, bool chain = false, float explodeRadiusMul = 1f, bool doubleBomb = false)
+        {
+            Vector2 origin = sol.origin;
+            GameObject go = new GameObject("Projectile_" + def.id);
+            go.transform.position = new Vector3(origin.x, origin.y, 0f);
+
+            SpriteRenderer sr = go.AddComponent<SpriteRenderer>();
+            sr.sprite = SpriteFactory.Square;
+            sr.sortingOrder = 5;
+            sr.color = ColorFor(def.kind, false);
+            go.transform.localScale = SizeFor(def.kind);
+            ParentToRuntime(go);
+
+            Projectile p = go.AddComponent<Projectile>();
+            p._kind = def.kind;
+            p._fromEnemy = false;
+            p._ballistic = true;
+            p._origin = sol.origin;
+            p._velocity = sol.velocity;
+            p._gravityPerSec = sol.gravity;
+            p._flightTime = sol.flightTime;
+            p._landing = sol.landing;
+            p._onGround = sol.onGround;
+            p._elapsed = 0f;
+            p._lifetime = sol.flightTime + 0.8f;
+            p._damage = def.damage * damageMul;
+            p._splashRadius = def.splashRadius;
+            p._splashDamage = def.splashDamage * damageMul;
+            p._hitRadius = def.projectileRadius;
+            p._ice = ice;
+            p._chain = chain;
+            p._radiusMul = Mathf.Max(0.05f, explodeRadiusMul);
+            p._doubleBomb = doubleBomb;
+            return p;
+        }
+
+        private static void ParentToRuntime(GameObject go)
+        {
+            if (LevelManager.Instance != null && LevelManager.Instance.RuntimeRoot != null)
+                go.transform.SetParent(LevelManager.Instance.RuntimeRoot, true);
+        }
+
+        private static Color ColorFor(ProjectileKind kind, bool fromEnemy)
+        {
+            if (fromEnemy) return EnemyBulletColor;
+            switch (kind)
+            {
+                case ProjectileKind.Arrow: return new Color(0.79f, 0.89f, 0.42f, 1f);
+                case ProjectileKind.Shell: return new Color(1.00f, 0.60f, 0.30f, 1f);
+                case ProjectileKind.Bomb: return new Color(0.91f, 0.76f, 0.35f, 1f);
+                case ProjectileKind.Firework: return new Color(1.00f, 0.52f, 0.72f, 1f);
+                default: return new Color(1.00f, 0.82f, 0.48f, 1f);
+            }
+        }
+
+        private static Vector3 SizeFor(ProjectileKind kind)
+        {
+            switch (kind)
+            {
+                case ProjectileKind.Arrow: return new Vector3(0.42f, 0.07f, 1f);
+                case ProjectileKind.Shell: return new Vector3(0.26f, 0.26f, 1f);
+                case ProjectileKind.Bomb: return new Vector3(0.24f, 0.24f, 1f);
+                case ProjectileKind.Firework: return new Vector3(0.34f, 0.22f, 1f);
+                default: return new Vector3(0.20f, 0.10f, 1f);
+            }
+        }
+
+        private void Update()
+        {
+            if (_dead) return;
+            float dt = Time.deltaTime;
+            if (_ballistic)
+            {
+                UpdateBallistic(dt);
+                return;
+            }
+            if (_kind == ProjectileKind.Firework)
+            {
+                UpdateFirework(dt);
+                return;
+            }
+
+            _lifetime -= dt;
+
+            // 重力（只有炸药 > 0）
+            _velocity.y -= _gravityPerSec * dt;
+
+            Vector2 pos = transform.position;
+            Vector2 next = pos + _velocity * dt;
+
+            // 弹体朝向运动方向（方形炸弹不转）
+            if (_kind != ProjectileKind.Bomb)
+            {
+                float angle = Mathf.Atan2(_velocity.y, _velocity.x) * Mathf.Rad2Deg;
+                transform.rotation = Quaternion.Euler(0f, 0f, angle);
+            }
+
+            if (CheckImpact(next)) return;
+
+            transform.position = new Vector3(next.x, next.y, 0f);
+
+            // 超时：爆炸物爆炸，普通子弹消失
+            if (_lifetime <= 0f)
+            {
+                if (IsExplosive()) Explode(next);
+                else Kill();
+            }
+        }
+
+        private bool IsExplosive()
+        {
+            return _kind == ProjectileKind.Bomb || _kind == ProjectileKind.Shell;
+        }
+
+        /// <summary>
+        /// 抛物线投掷物的每帧更新：位置直接由解析公式 P(t) = origin + v0·t + (0, -0.5·g·t²) 得到，
+        /// 与瞄准预览虚线使用同一个 ThrowSolver.PositionAt，因此轨迹完全一致、不受帧率影响。
+        /// 沿本帧走过的线段分步做命中检测（避免高速穿过薄平台）；到达落点时在落点爆炸。
+        /// 平台处理：上升段 / 从平台下方穿过时忽略平台（不提前爆炸），
+        /// 只有下降且越过平台顶面时才在平台顶面爆炸（由 CheckImpact 判定）。
+        /// </summary>
+        private void UpdateBallistic(float dt)
+        {
+            _lifetime -= dt;
+            _elapsed += dt;
+
+            float t = Mathf.Min(_elapsed, _flightTime);
+            Vector2 prev = transform.position;
+            Vector2 next = ThrowSolver.PositionAt(_origin, _velocity, _gravityPerSec, t);
+
+            // 弹体朝速度方向旋转
+            Vector2 vel = ThrowSolver.VelocityAt(_velocity, _gravityPerSec, t);
+            if (vel.sqrMagnitude > 0.0001f)
+            {
+                transform.rotation = Quaternion.Euler(0f, 0f, Mathf.Atan2(vel.y, vel.x) * Mathf.Rad2Deg);
+            }
+
+            // 分段检测：只检测敌人 / 可攻击冰山（平台由轨迹解算负责，上升段与从平台下方穿过都能通过）
+            float dist = Vector2.Distance(prev, next);
+            int steps = Mathf.Clamp(Mathf.CeilToInt(dist / 0.18f), 1, 8);
+            for (int i = 1; i <= steps; i++)
+            {
+                Vector2 p = Vector2.Lerp(prev, next, (float)i / steps);
+                if (CheckImpact(p)) return;
+            }
+
+            transform.position = new Vector3(next.x, next.y, 0f);
+
+            // 到达落点（或超时）：落在平台上才爆炸；掉出平台（飞出关卡）则静默回收，不结算伤害
+            if (_elapsed >= _flightTime || _lifetime <= 0f)
+            {
+                if (_onGround) Explode(_landing);
+                else Kill();
+            }
+        }
+
+        // ------------------------------------------------------------------
+        // 弹道遍历：每次命中后的下一次遍历，若剩余弹道路径上已无（未命中）敌人，立刻原地爆炸；
+        // 否则继续沿直线飞行，直到再次命中或飞完整个射程。
+        // 伤害：路径命中的范围伤害与终点 / 提前爆炸伤害均为基础伤害的 50%。
+        // ------------------------------------------------------------------
+        private void UpdateFirework(float dt)
+        {
+            Vector2 dir = _fwDir;
+            transform.rotation = Quaternion.Euler(0f, 0f, Mathf.Atan2(dir.y, dir.x) * Mathf.Rad2Deg);
+
+            // 1) 命中后的下一次遍历：实时遍历剩余弹道，若前方已无敌人则立刻爆炸（对范围内敌人造成伤害）
+            if (_fwHitCount > 0 && !HasEnemyOnFireworkPath(transform.position, dir, _fwRemaining, _fwHit))
+            {
+                FireworkBlast(transform.position, _splashRadius * FireworkFinalRadiusMul, true);
+                return;
+            }
+
+            // 2) 飞完整个射程：终点爆炸
+            if (_fwRemaining <= 0.0001f)
+            {
+                FireworkBlast(transform.position, _splashRadius * FireworkFinalRadiusMul, true);
+                return;
+            }
+
+            float step = Mathf.Min(_fwRemaining, _velocity.magnitude * dt);
+            Vector2 prev = transform.position;
+            Vector2 next = prev + dir * step;
+            _fwRemaining -= step;
+
+            // 3) 本帧扫过路径上尚未命中的敌人，按飞行先后排序
+            _fwFrameHits.Clear();
+            for (int i = 0; i < Enemy.All.Count; i++)
+            {
+                Enemy e = Enemy.All[i];
+                if (e == null || !e.IsAlive || _fwHit.Contains(e)) continue;
+                float half = _hitRadius + Mathf.Max(e.Width, e.Height) * 0.5f;
+                if (DistancePointSegment(e.Center, prev, next) <= half) _fwFrameHits.Add(e);
+            }
+            if (_fwFrameHits.Count > 1)
+            {
+                _fwFrameHits.Sort((a, b) => Vector2.Dot(a.Center - prev, dir).CompareTo(Vector2.Dot(b.Center - prev, dir)));
+            }
+
+            Vector2 stopPos = next;
+            for (int i = 0; i < _fwFrameHits.Count; i++)
+            {
+                Enemy e = _fwFrameHits[i];
+                if (e == null || !e.IsAlive || _fwHit.Contains(e)) continue;
+                _fwHitCount++;
+                stopPos = e.Center;   // 命中后停在该敌人的位置；下一帧从弹体位置继续遍历剩余弹道
+                FireworkBlast(e.Center, _splashRadius, false);
+                if (_dead) return;
+            }
+            transform.position = new Vector3(stopPos.x, stopPos.y, 0f);
+
+            if (_fwRemaining <= 0.0001f)
+            {
+                FireworkBlast(transform.position, _splashRadius * FireworkFinalRadiusMul, true);
+            }
+        }
+
+        /// <summary>实时遍历：从 origin 沿 dir 到剩余射程 length 的弹道走廊内，是否存在未命中的存活敌人。</summary>
+        private bool HasEnemyOnFireworkPath(Vector2 origin, Vector2 dir, float length, HashSet<Enemy> ignore)
+        {
+            if (length <= 0.0001f) return false;
+            for (int i = 0; i < Enemy.All.Count; i++)
+            {
+                Enemy e = Enemy.All[i];
+                if (e == null || !e.IsAlive) continue;
+                if (ignore != null && ignore.Contains(e)) continue;
+                float half = _hitRadius + Mathf.Max(e.Width, e.Height) * 0.5f;
+                Vector2 rel = e.Center - origin;
+                float along = Vector2.Dot(rel, dir);
+                if (along < 0f || along > length + half) continue;
+                float perp = Mathf.Abs(rel.x * dir.y - rel.y * dir.x);
+                if (perp <= half) return true;
+            }
+            return false;
+        }
+
+        private static float DistancePointSegment(Vector2 p, Vector2 a, Vector2 b)
+        {
+            Vector2 ab = b - a;
+            float lenSq = ab.sqrMagnitude;
+            if (lenSq < 0.0000001f) return Vector2.Distance(p, a);
+            float t = Mathf.Clamp01(Vector2.Dot(p - a, ab) / lenSq);
+            return Vector2.Distance(p, a + ab * t);
+        }
+
+        /// <summary>
+        /// 烟花炮范围伤害（路径命中或终点 / 提前爆炸）：对半径内尚未被本发命中的存活敌人造成
+        /// 基础伤害 50% 的伤害（finalBlast 为 true 时结算后销毁弹体）。
+        /// 满级被动开启时，对命中后仍存活的敌人附加「灼烧」（每秒 5% 最大生命，持续 3 秒）。
+        /// </summary>
+        private void FireworkBlast(Vector2 pos, float radius, bool finalBlast)
+        {
+            if (_dead) return;
+            _fwBlastCount++;
+            int hitCount = DealFireworkBlast(pos, radius, _damage * FireworkDamageMul, _fireworkBurn, _fwHit);
+
+            FlashEffect.Spawn(pos, radius, new Color(1f, 0.55f, 0.78f, 0.85f), finalBlast ? 0.26f : 0.2f);
+            if (hitCount > 0)
+            {
+                // 小范围火花：让「路径上命中 / 爆炸」在画面上可读
+                for (int i = 0; i < 4; i++)
+                {
+                    float ang = i * Mathf.PI * 0.5f + 0.6f;
+                    Vector2 fp = pos + new Vector2(Mathf.Cos(ang), Mathf.Sin(ang)) * (radius * 0.55f);
+                    FlashEffect.Spawn(fp, 0.45f, new Color(1f, 0.82f, 0.48f, 0.8f), 0.16f);
+                }
+            }
+            if (finalBlast)
+            {
+                FlashEffect.Spawn(pos, radius * 1.15f, new Color(1f, 0.42f, 0.65f, 0.55f), 0.24f);
+                CameraFollow.Shake(0.24f, 0.12f);
+                _fwExploded = true;
+                _dead = true;
+                Destroy(gameObject);
+            }
+        }
+
+        /// <summary>
+        /// 烟花炮范围结算（静态供测试 / 二次效果复用）：对半径内不在 hitSet 中的敌人造成 dmg，
+        /// 将其加入 hitSet（同一发烟花不重复结算），并在 burn 开启时施加最大生命百分比灼烧。
+        /// </summary>
+        public static int DealFireworkBlast(Vector2 pos, float radius, float dmg, bool burn, HashSet<Enemy> hitSet)
+        {
+            int n = Physics2D.OverlapCircleNonAlloc(pos, radius, ExplodeBuffer);
+            int count = 0;
+            for (int i = 0; i < n; i++)
+            {
+                Collider2D col = ExplodeBuffer[i];
+                if (col == null) continue;
+                Enemy e = col.GetComponent<Enemy>();
+                if (e == null || !e.IsAlive) continue;
+                if (hitSet != null && hitSet.Contains(e)) continue;
+
+                e.TakeDamage(dmg, DamageSource.Gun, 0f);
+                if (hitSet != null) hitSet.Add(e);
+                if (burn && e.IsAlive)
+                    e.ApplyMaxHpBurn(Enemy.FireworkBurnMaxHpPerSec, Enemy.FireworkBurnDuration);
+                count++;
+            }
+            return count;
+        }
+
+        /// <summary>检测下一位置是否命中。命中返回 true（后果已处理，弹体已销毁）。</summary>
+        private bool CheckImpact(Vector2 pos)
+        {
+            int n = Physics2D.OverlapCircleNonAlloc(pos, _hitRadius, HitBuffer);
+            for (int i = 0; i < n; i++)
+            {
+                Collider2D col = HitBuffer[i];
+                if (col == null) continue;
+
+                if (_fromEnemy)
+                {
+                    if (col.GetComponent<PlayerController>() != null)
+                    {
+                        OnHitPlayer(pos);
+                        return true;
+                    }
+                    RockWall rock = col.GetComponent<RockWall>();
+                    if (rock != null)
+                    {
+                        rock.TakeDamage(_damage);
+                        FlashEffect.Spawn(pos, 0.35f, new Color(0.82f, 0.42f, 1f, 0.8f), 0.15f);
+                        Kill();
+                        return true;
+                    }
+                    // 敌方子弹穿过平台
+                    continue;
+                }
+
+                // ---------------- 玩家子弹 ----------------
+                Enemy enemy = col.GetComponent<Enemy>();
+                if (enemy != null && enemy.IsAlive)
+                {
+                    // 贯通 6 件：火枪子弹穿透敌人，每多穿 1 个伤害 −25%（最多穿透 3 个）
+                    if (_pierce && _hitEnemies.Contains(enemy)) continue;
+                    if (_pierce && _pierceLeft > 0)
+                    {
+                        _hitEnemies.Add(enemy);
+                        OnHitEnemy(enemy, pos, true);
+                        if (_dead) return true;
+                        _pierceLeft--;
+                        _damage *= 0.75f;
+                        continue;
+                    }
+                    OnHitEnemy(enemy, pos);
+                    return true;
+                }
+
+                Iceberg iceberg = col.GetComponent<Iceberg>();
+                if (iceberg != null && iceberg.Attackable)
+                {
+                    iceberg.TakeDamage(_damage);
+                    if (_kind == ProjectileKind.Bomb || (_kind == ProjectileKind.Shell && _splashRadius > 0f))
+                    {
+                        Explode(pos);
+                        return true;
+                    }
+                    FlashEffect.Spawn(pos, 0.3f, new Color(0.7f, 0.9f, 1f, 0.85f), 0.15f);
+                    Kill();
+                    return true;
+                }
+
+                bool onGround = col.GetComponent<GroundMarker>() != null;
+
+                // 炸药落到平台 / 地面上的规则：
+                // - 抛物线投掷（_ballistic）：落点由 LevelManager.ResolveThrow 沿轨迹算好，
+                //   飞行过程中完全忽略平台碰撞 —— 上升段、平台侧面、从平台下方穿过都能通过；
+                //   落到平台则在落点爆炸，掉出平台则在飞出画面后静默回收（见 UpdateBallistic 结尾）
+                // - 非抛物线炸弹（旧调用）：仍按碰到平台立即爆炸处理
+                if (onGround && _kind == ProjectileKind.Bomb)
+                {
+                    if (_ballistic) continue;
+                    Explode(pos);
+                    return true;
+                }
+
+                // 子弹穿过可破坏高台时累计破坏度，但不会停下来
+                BreakablePlatform bp = col.GetComponent<BreakablePlatform>();
+                if (bp != null && !bp.Broken && bp != _ignorePlat)
+                {
+                    if (_hitPlats.Add(bp))
+                    {
+                        bp.Damage(1f);
+                        FloatingText.Spawn(new Vector2(bp.transform.position.x, bp.transform.position.y + 0.55f),
+                            "裂缝", new Color(0.9f, 0.80f, 0.62f, 1f), 0.75f);
+                        FlashEffect.Spawn(pos, 0.28f, new Color(0.85f, 0.75f, 0.58f, 0.8f), 0.14f);
+                    }
+                    continue;
+                }
+
+                if (onGround) continue;   // 其他平台：穿透
+            }
+            return false;
+        }
+
+        private void OnHitPlayer(Vector2 pos)
+        {
+            PlayerController player = PlayerController.Instance;
+            if (player != null && player.Health != null && !player.Health.IsDead)
+            {
+                // 0.6 秒无敌帧：防止贴脸连续瞬间掉光血
+                player.Health.TakeDamage(_damage, 0.6f);
+            }
+            FlashEffect.Spawn(pos, 0.35f, new Color(0.82f, 0.42f, 1f, 0.85f), 0.16f);
+            Kill();
+        }
+
+        private void OnHitEnemy(Enemy enemy, Vector2 pos, bool piercing = false)
+        {
+            if (_kind == ProjectileKind.Bomb)
+            {
+                // 炸药的爆炸对范围内所有敌人造成 _damage
+                Explode(pos);
+                return;
+            }
+
+            float dirX = Mathf.Abs(_velocity.x) > 0.01f ? Mathf.Sign(_velocity.x) : 0f;
+            enemy.TakeDamage(_damage, DamageSource.Gun, dirX);
+            if (piercing)
+            {
+                FlashEffect.Spawn(pos, _hitRadius + 0.16f, ColorFor(_kind, _fromEnemy), 0.12f);
+                return;   // 贯穿：不销毁弹体，继续飞行
+            }
+
+            // 符文共鸣：冰（命中减速） / 雷（连锁到附近另一名敌人）
+            if (_ice && enemy.IsAlive) enemy.ApplySlow(1.5f, 0.65f);
+            if (_chain)
+            {
+                Enemy other = FindChainTarget(enemy, 4.5f);
+                if (other != null)
+                {
+                    other.TakeDamage(_damage * 0.4f, DamageSource.Spell, 0f);
+                    FlashEffect.Spawn(other.Center, 0.45f, new Color(0.75f, 0.55f, 1f, 0.85f), 0.16f);
+                }
+            }
+
+            if (_kind == ProjectileKind.Shell && _splashRadius > 0f)
+            {
+                // 火炮：主目标吃全额，周围其他敌人吃溅射
+                Explode(pos, enemy);
+                return;
+            }
+
+            FlashEffect.Spawn(pos, _hitRadius + 0.18f, ColorFor(_kind, _fromEnemy), 0.14f);
+            Kill();
+        }
+
+        private static Enemy FindChainTarget(Enemy from, float radius)
+        {
+            Enemy best = null;
+            float bestD = radius;
+            for (int i = 0; i < Enemy.All.Count; i++)
+            {
+                Enemy e = Enemy.All[i];
+                if (e == null || e == from || !e.IsAlive) continue;
+                float d = Vector2.Distance(e.Center, from.Center);
+                if (d <= bestD)
+                {
+                    bestD = d;
+                    best = e;
+                }
+            }
+            return best;
+        }
+
+        /// <summary>
+        /// 爆炸：对半径内所有敌人结算伤害（可附带震爆眩晕），炸药爆炸额外波及可破坏高台。
+        /// exclude 不为空时跳过该敌人（火炮直接命中的主目标已经结算过全额伤害）。
+        /// </summary>
+        private void Explode(Vector2 pos, Enemy exclude = null)
+        {
+            if (_dead) return;
+            _dead = true;
+
+            float radius = (_splashRadius > 0f ? _splashRadius : 0.6f) * _radiusMul;
+            // 炸药：范围内所有人吃全额 damage；火炮：其他敌人吃 splashDamage（误配为 0 时退回 damage）
+            float dmg = (_kind == ProjectileKind.Bomb) ? _damage : (_splashDamage > 0f ? _splashDamage : _damage);
+
+            DealExplosion(pos, radius, dmg, _kind, _fromEnemy, exclude, _stunSplash);
+
+            FlashEffect.Spawn(pos, radius, ColorFor(_kind, _fromEnemy), 0.24f);
+            CameraFollow.Shake(_kind == ProjectileKind.Bomb ? 0.3f : 0.18f, 0.14f);
+
+            // 爆裂 6 件：二次爆破（0.4 秒后原地再爆炸一次：50% 伤害、70% 范围）
+            if (_kind == ProjectileKind.Bomb && !_fromEnemy && _doubleBomb && !_secondExplosion)
+                DelayedExplosion.Spawn(pos, radius * 0.7f, dmg * 0.5f);
+
+            Destroy(gameObject);
+        }
+
+        /// <summary>
+        /// 爆炸结算（一次爆炸 / 二次爆破共用）：范围伤害 + 震爆眩晕 + 炸药波及可破坏高台（玩家脚下那块除外）。
+        /// </summary>
+        public static void DealExplosion(Vector2 pos, float radius, float dmg, ProjectileKind kind, bool fromEnemy,
+            Enemy exclude, bool stunSplash)
+        {
+            int n = Physics2D.OverlapCircleNonAlloc(pos, radius, ExplodeBuffer);
+            for (int i = 0; i < n; i++)
+            {
+                Collider2D col = ExplodeBuffer[i];
+                if (col == null) continue;
+                Enemy e = col.GetComponent<Enemy>();
+                if (e == null || !e.IsAlive || e == exclude) continue;
+                e.TakeDamage(dmg, DamageSource.Gun, 0f);
+
+                // 震爆 6 件：火炮溅射命中的敌人被击退并眩晕 0.5 秒（Boss 改为减速 30%，持续 2 秒）
+                if (stunSplash && e.IsAlive)
+                {
+                    if (e.IsBoss)
+                    {
+                        e.ApplySlow(2f, 0.7f);
+                    }
+                    else
+                    {
+                        float dir = e.Center.x >= pos.x ? 1f : -1f;
+                        e.ApplyKnockback(dir * 4.5f, 2.5f, 0.5f);
+                        e.ApplyStun(0.5f);
+                    }
+                }
+            }
+
+            // 炸药爆炸：炸到范围内与爆炸范围相交的可破坏高台（玩家脚下正踩着的那块除外）
+            if (kind == ProjectileKind.Bomb && !fromEnemy)
+            {
+                PlayerController pc = PlayerController.Instance;
+                BreakablePlatform standing = pc != null && pc.OnBreakablePlatform ? pc.GroundBreakable : null;
+                int hitPlats = BreakablePlatform.DamageAllInArea(pos, radius, BreakablePlatform.BombDamage, standing);
+                if (hitPlats > 0)
+                {
+                    FloatingText.Spawn(pos + Vector2.up * 0.55f, "高台开裂", new Color(0.92f, 0.80f, 0.60f, 1f), 0.9f);
+                    FlashEffect.Spawn(pos, radius * 0.85f, new Color(0.85f, 0.72f, 0.52f, 0.75f), 0.22f);
+                }
+            }
+        }
+
+        private void Kill()
+        {
+            if (_dead) return;
+            _dead = true;
+            Destroy(gameObject);
+        }
+    }
+
+    /// <summary>爆裂 6 件「二次爆破」：延迟 0.4 秒后在原地再爆炸一次（50% 伤害、70% 范围）。</summary>
+    public class DelayedExplosion : MonoBehaviour
+    {
+        private Vector2 _pos;
+        private float _radius;
+        private float _damage;
+        private float _timer = 0.4f;
+
+        public static void Spawn(Vector2 pos, float radius, float damage)
+        {
+            GameObject go = new GameObject("DelayedExplosion");
+            if (LevelManager.Instance != null && LevelManager.Instance.RuntimeRoot != null)
+                go.transform.SetParent(LevelManager.Instance.RuntimeRoot, true);
+            go.transform.position = new Vector3(pos.x, pos.y, 0f);
+            DelayedExplosion d = go.AddComponent<DelayedExplosion>();
+            d._pos = pos;
+            d._radius = radius;
+            d._damage = damage;
+        }
+
+        private void Update()
+        {
+            _timer -= Time.deltaTime;
+            if (_timer > 0f) return;
+            Projectile.DealExplosion(_pos, _radius, _damage, ProjectileKind.Bomb, false, null, false);
+            FlashEffect.Spawn(_pos, _radius, new Color(0.91f, 0.76f, 0.35f, 0.9f), 0.24f);
+            CameraFollow.Shake(0.22f, 0.12f);
+            Destroy(gameObject);
+        }
+    }
+}

@@ -104,9 +104,10 @@
         <b>A / D</b><span>左右移动</span>
         <b>空格</b><span>跳跃（含土狼时间）</span>
         <b>鼠标</b><span>自由瞄准</span>
-        <b>左键</b><span>攻击（火器射击 / 法术施放）</span>
+        <b>左键</b><span>使用当前武器 / 法术</span>
         <b>右键</b><span>冲刺（地面 / 空中各一次）</span>
-        <b>1 / 2</b><span>切换火器与法术</span>
+        <b>1 - 4</b><span>切换枪械：弓箭 / 火枪 / 火炮 / 炸药</span>
+        <b>Q</b><span>轮换法术：火球 / 寒霜 / 磐岩 / 毒药</span>
         <b>E</b><span>推击（击退贴身敌人）</span>
       </div>
       <button id="btn-start">进入回廊</button>
@@ -157,6 +158,8 @@ const keys = {};
 const mouse = { x: W / 2, y: H / 2, down: false, rdown: false };
 let rdownPrev = false;
 let jumpPrev = false;
+let qPrev = false;
+let digitPrev = [false, false, false, false];
 
 addEventListener('keydown', e => {
   keys[e.code] = true;
@@ -210,6 +213,32 @@ const RUNE_INFO = {
   thunder: { name: '雷', color: '#b58ce0', light: '#d9b8ff' }
 };
 
+/* ==================== 武器与法术 ==================== */
+const GUNS = {
+  bow:    { id: 'bow',    name: '弓箭', kind: 'arrow',  desc: '单体 · 射速快 · 伤害低',
+            rate: 0.15, dmg: 7,  mag: 12, reload: 1.00, reloadEmpty: 0.62, reloadDelay: 0.30, speed: 660, spread: 0.015, color: '#c9e06a' },
+  musket: { id: 'musket', name: '火枪', kind: 'bullet', desc: '单体 · 射速中等',
+            rate: 0.30, dmg: 16, mag: 6,  reload: 1.20, reloadEmpty: 0.75, reloadDelay: 0.40, speed: 580, spread: 0.040, color: '#ffd27a' },
+  cannon: { id: 'cannon', name: '火炮', kind: 'shell',  desc: '单体高伤 · 小范围溅射 · 攻速慢',
+            rate: 0.85, dmg: 34, mag: 2,  reload: 2.10, reloadEmpty: 1.40, reloadDelay: 0.60, speed: 430, spread: 0.050, color: '#ff9a4c',
+            splash: 38, splashDmg: 13 },
+  bomb:   { id: 'bomb',   name: '炸药', kind: 'bomb',   desc: '投掷物 · 高伤害',
+            rate: 0.60, dmg: 56, mag: 1,  reload: 2.30, reloadEmpty: 2.30, reloadDelay: 0.40, speed: 430, spread: 0.02, color: '#e8c15a',
+            splash: 48 }
+};
+const GUN_ORDER = ['bow', 'musket', 'cannon', 'bomb'];
+
+const SPELLS = {
+  fire:   { id: 'fire',   name: '火球', cd: 2.5, dmg: 46, radius: 44, color: '#ff9a3c' },
+  frost:  { id: 'frost',  name: '寒霜', cd: 6.5, dmg: 26, radius: 54, delay: 0.45, freezeDur: 2.6, iceHp: 60, slowT: 3.0, slowMul: 0.5, color: '#9fd0ff' },
+  rock:   { id: 'rock',   name: '磐岩', cd: 7.0, dmg: 34, radius: 62, delay: 0.50, wallHp: 70, wallDur: 8.0, tauntR: 110, color: '#c8a882' },
+  poison: { id: 'poison', name: '毒药', cd: 5.0, dmg: 9,  radius: 58, delay: 0.40, dur: 5.0, tick: 0.45, slowMul: 0.65, weakenMul: 0.65, color: '#8fd46a' }
+};
+const SPELL_ORDER = ['fire', 'frost', 'rock', 'poison'];
+
+// 满级被动：武器强化到 +9（weaponLv >= 10）后解锁
+function isMaxed() { return meta && meta.weaponLv >= 10; }
+
 /* ==================== 全局状态 ==================== */
 let state = 'title';   // title | playing | shop | result | end
 let meta = null;
@@ -217,6 +246,7 @@ let level = null;
 let player = null;
 let cam = { x: 0, y: 0 };
 let bullets = [], ebullets = [], enemies = [], loots = [], parts = [], texts = [], shocks = [];
+let casts = [], icebergs = [], rocks = [], poisons = [], blasts = [];
 let timeAcc = 0, shake = 0, lastTs = 0, levelTime = 0;
 let spawnTimer = 0, waveIdx = 0, surviveTimer = 0;
 let bossRef = null;
@@ -358,13 +388,18 @@ function startLevel(idx) {
   level.plats = level.plats.map(p => ({ ...p, maxHp: p.hp || 0, oneWay: p.h < 30 }));
   cam = { x: 0, y: idx === 2 ? level.h - H : 0 };
 
+  const gunStates = {};
+  for (const id of GUN_ORDER) gunStates[id] = { ammo: GUNS[id].mag, reloading: 0, reloadTotal: 0, reloadDelay: 0 };
+
   player = {
     x: 40, y: level.h - 120, w: 14, h: 22,
     vx: 0, vy: 0, onGround: false, ground: null,
     facing: 1, aim: 0,
     hp: CFG.playerHp, maxHp: CFG.playerHp,
-    ammo: CFG.gun.mag, reloading: 0, reloadTotal: CFG.gun.reload, reloadDelay: 0,
-    shootCd: 0, spellCd: 0, pushCd: 0,
+    gunId: 'musket', spellId: 'fire',
+    gunStates,
+    spellCds: { fire: 0, frost: 0, rock: 0, poison: 0 },
+    shootCd: 0, pushCd: 0,
     mode: 'gun', switchCd: 0,
     dashCd: 0, dashTimer: 0, dashDir: 1,
     airDash: true, groundDash: true,
@@ -373,6 +408,8 @@ function startLevel(idx) {
   };
 
   bullets = []; ebullets = []; enemies = []; loots = []; parts = []; texts = []; shocks = [];
+  casts = []; icebergs = []; rocks = []; poisons = []; blasts = [];
+  digitPrev = [false, false, false, false]; qPrev = false;
   levelTime = 0; surviveTimer = 0; spawnTimer = 1.2; waveIdx = 0;
   bossRef = null;
   shake = 0;
@@ -385,9 +422,18 @@ function startLevel(idx) {
   hideAllScreens();
 }
 
+/* ==================== 武器辅助 ==================== */
+function curGun() { return GUNS[player.gunId] || GUNS.musket; }
+function curGunState() { return player.gunStates[player.gunId]; }
+function curSpell() { return SPELLS[player.spellId] || SPELLS.fire; }
+function weaponLabel(x, y, text, color) {
+  addText(x, y, text, color);
+}
+
 /* ==================== 敌人 ==================== */
 function spawnEnemy(type, x, y) {
-  const base = { x, y, vx: 0, vy: 0, w: 16, h: 18, onGround: false, hurt: 0, stun: 0, dir: -1, atkCd: rand(0.6, 1.8), alive: true, jumpCd: rand(0.5, 1.5), facing: -1, turnCd: 0 };
+  const base = { x, y, vx: 0, vy: 0, w: 16, h: 18, onGround: false, hurt: 0, stun: 0, dir: -1, atkCd: rand(0.6, 1.8), alive: true, jumpCd: rand(0.5, 1.5), facing: -1, turnCd: 0,
+    freeze: 0, slowT: 0, slowMul: 1, atkSlowT: 0, atkSlowMul: 1, weakT: 0 };
   if (type === 'rusher') Object.assign(base, { type, hp: 26, maxHp: 26, speed: 54, touchDmg: 12, color: '#c0504d' });
   if (type === 'shooter') Object.assign(base, { type, hp: 24, maxHp: 24, speed: 0, touchDmg: 8, color: '#8a6fa8', w: 16, h: 20 });
   if (type === 'shield') Object.assign(base, { type, hp: 46, maxHp: 46, speed: 22, touchDmg: 14, color: '#5f7a8a', w: 20, h: 20 });
@@ -400,7 +446,8 @@ function spawnBoss() {
     type: 'boss', x: 200, y: 120, w: 44, h: 46,
     vx: 0, vy: 0, hp: 420, maxHp: 420, onGround: false,
     hurt: 0, stun: 0, dir: -1, atkCd: 2.2, state: 'idle', t: 0,
-    color: '#8a5a3a', touchDmg: 18, isBoss: true, alive: true
+    color: '#8a5a3a', touchDmg: 18, isBoss: true, alive: true,
+    freeze: 0, slowT: 0, slowMul: 1, atkSlowT: 0, atkSlowMul: 1, weakT: 0
   };
   enemies.push(b);
   bossRef = b;
@@ -411,15 +458,21 @@ function updatePlayer(dt) {
   const p = player;
 
   p.shootCd = Math.max(0, p.shootCd - dt);
-  p.spellCd = Math.max(0, p.spellCd - dt);
   p.pushCd = Math.max(0, p.pushCd - dt);
   p.dashCd = Math.max(0, p.dashCd - dt);
   p.invuln = Math.max(0, p.invuln - dt);
   p.shootFlash = Math.max(0, p.shootFlash - dt);
   p.hurtFlash = Math.max(0, p.hurtFlash - dt);
-  if (p.reloading > 0) {
-    p.reloading -= dt;
-    if (p.reloading <= 0) { p.ammo = CFG.gun.mag; }
+  for (const sp of SPELL_ORDER) {
+    p.spellCds[sp] = Math.max(0, (p.spellCds[sp] || 0) - dt);
+  }
+  // 每把枪独立装填计时
+  for (const id of GUN_ORDER) {
+    const gs = p.gunStates[id];
+    if (gs.reloading > 0) {
+      gs.reloading -= dt;
+      if (gs.reloading <= 0) { gs.reloading = 0; gs.ammo = GUNS[id].mag; }
+    }
   }
 
   // 瞄准
@@ -478,31 +531,53 @@ function updatePlayer(dt) {
 
   if (p.y > level.h + 80) { damagePlayer(999); }
 
-  // 射击 / 施法：左键的行为由当前形态决定
+  // 武器 / 法术切换：1-4 选枪械（弓箭/火枪/火炮/炸药），Q 轮换法术
   p.switchCd = Math.max(0, p.switchCd - dt);
-  if (p.switchCd <= 0) {
-    if (keys['Digit1'] && p.mode !== 'gun') { p.mode = 'gun'; p.switchCd = CFG.switchTime; }
-    if (keys['Digit2'] && p.mode !== 'spell') { p.mode = 'spell'; p.switchCd = CFG.switchTime; }
+  const gunKeys = ['Digit1', 'Digit2', 'Digit3', 'Digit4'];
+  for (let i = 0; i < 4; i++) {
+    const down = !!keys[gunKeys[i]];
+    if (down && !digitPrev[i] && p.switchCd <= 0) {
+      const id = GUN_ORDER[i];
+      if (p.mode !== 'gun' || p.gunId !== id) {
+        p.mode = 'gun';
+        p.gunId = id;
+        p.switchCd = CFG.switchTime;
+        addText(p.x + p.w / 2, p.y - 10, GUNS[id].name, '#f0c48a');
+      }
+    }
+    digitPrev[i] = down;
   }
+  const qDown = !!keys['KeyQ'];
+  if (qDown && !qPrev && p.switchCd <= 0) {
+    const i = SPELL_ORDER.indexOf(p.spellId);
+    const id = SPELL_ORDER[(i + 1) % SPELL_ORDER.length];
+    p.spellId = id;
+    p.mode = 'spell';
+    p.switchCd = CFG.switchTime;
+    addText(p.x + p.w / 2, p.y - 10, SPELLS[id].name, '#9fd0ff');
+  }
+  qPrev = qDown;
 
+  const gs = curGunState();
   if (mouse.down && p.switchCd <= 0) {
     if (p.mode === 'gun') {
-      if (p.shootCd <= 0 && p.reloading <= 0 && p.ammo > 0) fireGun();
+      if (p.shootCd <= 0 && gs.reloading <= 0 && gs.ammo > 0) fireGun();
     } else {
-      if (p.spellCd <= 0) castSpell();
+      if ((p.spellCds[p.spellId] || 0) <= 0) castSpell();
     }
   }
 
   // 装填：未满时停火一小段后自动开始；空仓立刻开始且更快
-  if (p.reloading <= 0 && p.ammo < CFG.gun.mag) {
+  const gd = curGun();
+  if (gs.reloading <= 0 && gs.ammo < gd.mag) {
     if (keys['KeyR']) {
-      p.reloading = (p.ammo === 0 ? CFG.gun.reloadEmpty : CFG.gun.reload);
-      p.reloadTotal = p.reloading;
+      gs.reloading = (gs.ammo === 0 ? gd.reloadEmpty : gd.reload);
+      gs.reloadTotal = gs.reloading;
     } else {
-      p.reloadDelay -= dt;
-      if (p.reloadDelay <= 0) {
-        p.reloading = (p.ammo === 0 ? CFG.gun.reloadEmpty : CFG.gun.reload);
-        p.reloadTotal = p.reloading;
+      gs.reloadDelay -= dt;
+      if (gs.reloadDelay <= 0) {
+        gs.reloading = (gs.ammo === 0 ? gd.reloadEmpty : gd.reload);
+        gs.reloadTotal = gs.reloading;
       }
     }
   }
@@ -525,48 +600,274 @@ function updatePlayer(dt) {
 function fireGun() {
   const p = player;
   const st = getStats();
+  const gd = curGun();
+  const gs = curGunState();
   const isHigh = p.onGround && p.ground && p.ground.high;
   const aimingDown = Math.sin(p.aim) > CFG.aimDownThreshold;
   const bonus = (isHigh && aimingDown) ? CFG.highGroundDmgBonus : 0;
 
-  const spread = (isHigh && aimingDown) ? 0 : CFG.gun.spread;
+  const spread = (isHigh && aimingDown) ? 0 : gd.spread;
   const a = p.aim + rand(-spread, spread);
   const mx = p.x + p.w / 2 + Math.cos(p.aim) * 10;
   const my = p.y + p.h / 2 + Math.sin(p.aim) * 10;
 
   bullets.push({
-    x: mx, y: my, w: 4, h: 3,
-    vx: Math.cos(a) * CFG.gun.speed,
-    vy: Math.sin(a) * CFG.gun.speed,
-    dmg: CFG.gun.dmg * st.dmgMul * (1 + bonus),
-    life: 1.1,
-    pierce: 0, chain: st.thunder >= 2,
+    x: mx, y: my,
+    w: gd.kind === 'arrow' ? 6 : gd.kind === 'shell' || gd.kind === 'bomb' ? 6 : 4,
+    h: gd.kind === 'arrow' ? 2 : gd.kind === 'shell' || gd.kind === 'bomb' ? 6 : 3,
+    vx: Math.cos(a) * gd.speed,
+    vy: Math.sin(a) * gd.speed,
+    dmg: gd.dmg * st.dmgMul * (1 + bonus),
+    splash: gd.splash || 0,
+    splashDmg: (gd.splashDmg || 0) * st.dmgMul * (1 + bonus),
+    kind: gd.kind,
+    color: gd.color,
+    gravity: gd.kind === 'bomb' ? 560 : 0,
+    life: gd.kind === 'bomb' ? 2.2 : 1.1,
+    pierce: 0, chain: gd.kind === 'arrow' ? false : (st.thunder >= 2),
     ice: st.ice,
     ignore: p.ground
   });
 
-  p.ammo--;
-  p.shootCd = CFG.gun.rate;
+  gs.ammo--;
+  p.shootCd = gd.rate;
   p.shootFlash = 0.05;
-  if (p.ammo <= 0) {
-    p.reloading = CFG.gun.reloadEmpty;   // 打空立刻装填，且更快
-    p.reloadTotal = CFG.gun.reloadEmpty;
+  if (gs.ammo <= 0) {
+    gs.reloading = gd.reloadEmpty;   // 打空立刻装填，且更快
+    gs.reloadTotal = gd.reloadEmpty;
   } else {
-    p.reloadDelay = CFG.gun.reloadDelay; // 未打空：停火片刻后自动补满
+    gs.reloadDelay = gd.reloadDelay; // 未打空：停火片刻后自动补满
   }
-  burst(mx, my, '#ffd27a', 3, 70);
-  shake = Math.max(shake, 1.2);
+  burst(mx, my, gd.color, 3, 70);
+  shake = Math.max(shake, gd.kind === 'cannon' || gd.kind === 'bomb' ? 2.2 : 1.2);
 }
 
 function castSpell() {
   const p = player;
   const st = getStats();
+  const S = curSpell();
   const wx = mouse.x + cam.x, wy = mouse.y + cam.y;
-  p.spellCd = CFG.spell.cd;
+  p.spellCds[S.id] = S.cd;
 
-  shocks.push({ x: wx, y: wy, r: 0, max: CFG.spell.radius, life: 0.32, dmg: CFG.spell.dmg * st.dmgMul, hit: new Set() });
-  burst(wx, wy, '#ff9a3c', 14, 160);
+  if (S.id === 'fire') {
+    shocks.push({ x: wx, y: wy, r: 0, max: S.radius, life: 0.32, dmg: S.dmg * st.dmgMul, hit: new Set() });
+    burst(wx, wy, S.color, 14, 160);
+    shake = Math.max(shake, 3);
+    return;
+  }
+  // 投掷类控场法术：短暂延迟后生效
+  casts.push({ id: S.id, x: wx, y: wy, t: S.delay, maxT: S.delay, dmgMul: st.dmgMul, maxed: isMaxed() });
+}
+
+/* ==================== 法术效果 ==================== */
+function applySlow(e, mul, dur) {
+  if (e.slowT > 0) e.slowMul = Math.min(e.slowMul, mul);
+  else e.slowMul = mul;
+  e.slowT = Math.max(e.slowT, dur);
+}
+
+function applyFreeze(e, dur) {
+  if (e.isBoss) dur *= 0.5;
+  e.freeze = Math.max(e.freeze, dur);
+}
+
+function groundYBelow(x, y) {
+  let best = null;
+  for (const pl of level.plats) {
+    if (pl.broken) continue;
+    if (x >= pl.x && x <= pl.x + pl.w && pl.y >= y - 30) {
+      if (best === null || pl.y < best) best = pl.y;
+    }
+  }
+  return best === null ? Math.min(y, level.h - 4) : best;
+}
+
+function onCastLand(c) {
+  const S = SPELLS[c.id];
+  if (c.id === 'frost') {
+    icebergs.push({
+      x: c.x, y: c.y, r: S.radius,
+      t: 0, formT: 0.35, freezeDur: S.freezeDur,
+      dmg: S.dmg * c.dmgMul, maxed: c.maxed,
+      hp: c.maxed ? S.iceHp : Infinity, maxHp: S.iceHp,
+      born: false, dead: false
+    });
+    burst(c.x, c.y, S.color, 10, 100);
+  } else if (c.id === 'rock') {
+    const w = 30, h = 42;
+    const gy = groundYBelow(c.x, c.y);
+    const rk = {
+      x: c.x - w / 2, y: gy - h, w, h,
+      hp: S.wallHp, maxHp: S.wallHp,
+      t: 0, dur: S.wallDur, tauntR: S.tauntR,
+      dmg: S.dmg * c.dmgMul, maxed: c.maxed, dead: false
+    };
+    rocks.push(rk);
+    if (c.maxed) {
+      // 满级被动：生成时击飞范围内敌人
+      for (const e of enemies) {
+        if (!e.alive) continue;
+        if (Math.abs(e.x + e.w / 2 - c.x) < 74 && Math.abs(e.y + e.h / 2 - (gy - h / 2)) < 92) {
+          const dir = Math.sign(e.x + e.w / 2 - c.x) || 1;
+          e.vx = dir * 250;
+          e.vy = -230;
+          e.stun = 0.5;
+        }
+      }
+      burst(c.x, gy - h / 2, '#e0cba8', 14, 160);
+    }
+    shake = Math.max(shake, 4);
+  } else if (c.id === 'poison') {
+    poisons.push({
+      x: c.x, y: c.y, r: S.radius, t: 0, dur: S.dur,
+      tickAcc: 0, tick: S.tick, dmg: S.dmg * c.dmgMul, maxed: c.maxed, dead: false
+    });
+  }
+}
+
+function iceAreaDamage(ic, mult) {
+  for (const e of enemies) {
+    if (!e.alive) continue;
+    if (Math.hypot(e.x + e.w / 2 - ic.x, e.y + e.h / 2 - ic.y) < ic.r) {
+      if (e.freeze > 0) e.freeze = 0;
+      damageEnemy(e, ic.dmg * mult, false);
+    }
+  }
+}
+function meltIce(ic) {
+  ic.dead = true;
+  iceAreaDamage(ic, 1);
+  burst(ic.x, ic.y, '#9fd0ff', 18, 150);
   shake = Math.max(shake, 3);
+  addText(ic.x, ic.y - 30, '冰冻结束', '#bfe6ff');
+}
+function shatterIce(ic) {
+  ic.dead = true;
+  iceAreaDamage(ic, 2);
+  for (const e of enemies) {
+    if (!e.alive) continue;
+    if (Math.hypot(e.x + e.w / 2 - ic.x, e.y + e.h / 2 - ic.y) < ic.r) {
+      applySlow(e, SPELLS.frost.slowMul, SPELLS.frost.slowT);
+      e.atkSlowT = Math.max(e.atkSlowT, SPELLS.frost.slowT);
+      e.atkSlowMul = 0.5;
+    }
+  }
+  burst(ic.x, ic.y, '#e8f6ff', 26, 220);
+  addText(ic.x, ic.y - 30, '提前碎冰 ×2', '#ffffff');
+  shake = Math.max(shake, 6);
+}
+function breakRock(rk) {
+  rk.dead = true;
+  burst(rk.x + rk.w / 2, rk.y + rk.h / 2, '#8a7a62', 18, 150);
+  addText(rk.x + rk.w / 2, rk.y - 8, '岩土山破碎', '#c8a882');
+  if (rk.maxed) {
+    for (const e of enemies) {
+      if (!e.alive) continue;
+      if (Math.hypot(e.x + e.w / 2 - (rk.x + rk.w / 2), e.y + e.h / 2 - (rk.y + rk.h / 2)) < 66) {
+        damageEnemy(e, rk.dmg, false);
+      }
+    }
+  }
+}
+
+function blast(x, y, r, dmg, opts = {}) {
+  blasts.push({ x, y, r, t: 0, dur: 0.26, color: opts.color || '#ffb060' });
+  for (const e of enemies) {
+    if (!e.alive || e === opts.exclude) continue;
+    if (Math.hypot(e.x + e.w / 2 - x, e.y + e.h / 2 - y) < r) {
+      damageEnemy(e, dmg, opts.fromBullet !== false);
+    }
+  }
+  for (const ic of icebergs) {
+    if (ic.dead || !ic.born || !ic.maxed) continue;
+    if (Math.hypot(ic.x - x, ic.y - y) < r + 20) ic.hp -= dmg;
+  }
+  shake = Math.max(shake, opts.shake || 3);
+}
+
+function updateSpells(dt) {
+  // 投掷落地
+  for (const c of casts) {
+    c.t -= dt;
+    if (c.t <= 0) { onCastLand(c); c.done = true; }
+  }
+  casts = casts.filter(c => !c.done);
+
+  // 冰山
+  for (const ic of icebergs) {
+    if (ic.dead) continue;
+    ic.t += dt;
+    const S = SPELLS.frost;
+    if (!ic.born) {
+      // 成形前：范围减速
+      for (const e of enemies) {
+        if (!e.alive) continue;
+        if (Math.hypot(e.x + e.w / 2 - ic.x, e.y + e.h / 2 - ic.y) < ic.r) applySlow(e, S.slowMul, 0.25);
+      }
+      if (ic.t >= ic.formT) {
+        ic.born = true;
+        for (const e of enemies) {
+          if (!e.alive) continue;
+          if (Math.hypot(e.x + e.w / 2 - ic.x, e.y + e.h / 2 - ic.y) < ic.r) {
+            applyFreeze(e, ic.freezeDur);
+            applySlow(e, S.slowMul, ic.freezeDur + S.slowT);
+          }
+        }
+        burst(ic.x, ic.y, '#bfe6ff', 16, 140);
+        shake = Math.max(shake, 3);
+      }
+    } else {
+      // 成形期间：范围内持续冰冻
+      for (const e of enemies) {
+        if (!e.alive) continue;
+        if (Math.hypot(e.x + e.w / 2 - ic.x, e.y + e.h / 2 - ic.y) < ic.r && e.freeze <= 0) {
+          applyFreeze(e, 0.35);
+        }
+      }
+      if (ic.maxed && ic.hp <= 0) { shatterIce(ic); continue; }
+      if (ic.t >= ic.formT + ic.freezeDur) { meltIce(ic); continue; }
+    }
+  }
+  icebergs = icebergs.filter(ic => !ic.dead);
+
+  // 岩土山
+  for (const rk of rocks) {
+    if (rk.dead) continue;
+    rk.t += dt;
+    if (rk.hp <= 0) { breakRock(rk); continue; }
+    if (rk.t >= rk.dur) rk.dead = true;
+  }
+  rocks = rocks.filter(r => !r.dead);
+
+  // 毒云
+  for (const pz of poisons) {
+    if (pz.dead) continue;
+    pz.t += dt;
+    const ramp = pz.maxed ? 1 + (pz.t / pz.dur) : 1;   // 满级被动：伤害随时间增加，最高 2 倍
+    for (const e of enemies) {
+      if (!e.alive) continue;
+      if (Math.hypot(e.x + e.w / 2 - pz.x, e.y + e.h / 2 - pz.y) < pz.r) {
+        applySlow(e, SPELLS.poison.slowMul, 0.25);
+        if (pz.maxed) e.weakT = Math.max(e.weakT, 0.25);
+      }
+    }
+    pz.tickAcc += dt;
+    while (pz.tickAcc >= pz.tick) {
+      pz.tickAcc -= pz.tick;
+      for (const e of enemies) {
+        if (!e.alive) continue;
+        if (Math.hypot(e.x + e.w / 2 - pz.x, e.y + e.h / 2 - pz.y) < pz.r) {
+          damageEnemy(e, pz.dmg * ramp, false);
+        }
+      }
+    }
+    if (pz.t >= pz.dur) pz.dead = true;
+  }
+  poisons = poisons.filter(pz => !pz.dead);
+
+  // 爆炸视觉
+  for (const bl of blasts) { bl.t += dt; if (bl.t >= bl.dur) bl.dead = true; }
+  blasts = blasts.filter(b => !b.dead);
 }
 
 function doPush() {
@@ -597,6 +898,17 @@ function moveAndCollide(e, dt) {
       e.vx = 0;
     }
   }
+  // 岩土山只阻挡敌人（玩家可穿过）
+  if (e !== player) {
+    for (const rk of rocks) {
+      if (rk.dead) continue;
+      if (aabb(e, rk)) {
+        if (e.vx > 0) e.x = rk.x - e.w;
+        else if (e.vx < 0) e.x = rk.x + rk.w;
+        e.vx = 0;
+      }
+    }
+  }
   e.y += e.vy * dt;
   e.onGround = false;
   e.ground = null;
@@ -608,6 +920,15 @@ function moveAndCollide(e, dt) {
         e.y = pl.y - e.h; e.vy = 0; e.onGround = true; e.ground = pl;
       } else if (e.vy < 0 && !pl.oneWay) {
         e.y = pl.y + pl.h; e.vy = 0;
+      }
+    }
+  }
+  if (e !== player) {
+    for (const rk of rocks) {
+      if (rk.dead) continue;
+      if (aabb(e, rk)) {
+        if (e.vy > 0) { e.y = rk.y - e.h; e.vy = 0; e.onGround = true; }
+        else if (e.vy < 0) { e.y = rk.y + rk.h; e.vy = 0; }
       }
     }
   }
@@ -706,22 +1027,45 @@ function updateEnemies(dt) {
     if (!e.alive) continue;
     e.hurt = Math.max(0, e.hurt - dt);
     e.stun = Math.max(0, e.stun - dt);
+    e.freeze = Math.max(0, e.freeze - dt);
+    if (e.slowT > 0) { e.slowT -= dt; if (e.slowT <= 0) { e.slowT = 0; e.slowMul = 1; } }
+    if (e.atkSlowT > 0) { e.atkSlowT -= dt; if (e.atkSlowT <= 0) { e.atkSlowT = 0; e.atkSlowMul = 1; } }
+    if (e.weakT > 0) e.weakT = Math.max(0, e.weakT - dt);
+
+    // 冰冻：完全静止，不追击、不攻击、不造成接触伤害
+    if (e.freeze > 0) {
+      e.vx = 0;
+      e.vy += CFG.gravity * dt;
+      moveAndCollide(e, dt);
+      if (e.y > level.h + 100) e.alive = false;
+      continue;
+    }
 
     if (e.isBoss) { updateBoss(e, dt, pAir); continue; }
 
+    // 岩土山嘲讽：范围内敌人改为攻击岩土山
+    let rock = null;
+    for (const rk of rocks) {
+      if (rk.dead) continue;
+      const rcx = rk.x + rk.w / 2, rcy = rk.y + rk.h / 2;
+      if (Math.hypot(e.x + e.w / 2 - rcx, e.y + e.h / 2 - rcy) < rk.tauntR) { rock = rk; break; }
+    }
+
     // ---- 失去目标：保持原地，只受重力 ----
-    if (pAir) {
+    if (pAir && !rock) {
       if (e.onGround) e.vx = 0;   // 地面上的怪原地待命
       // 已经在空中的怪保持惯性自然落地，不做急停（否则像撞到隐形墙）
       e.vy += CFG.gravity * dt;
       moveAndCollide(e, dt);
       if (e.y > level.h + 100) { e.alive = false; continue; }
-      if (aabb(e, p)) damagePlayer(e.touchDmg, e.x + e.w / 2);
+      if (aabb(e, p)) damagePlayer(e.touchDmg * (e.weakT > 0 ? 0.6 : 1), e.x + e.w / 2);
       continue;
     }
 
-    const dx = (p.x + p.w / 2) - (e.x + e.w / 2);
-    const dy = (p.y + p.h / 2) - (e.y + e.h / 2);
+    const tx = rock ? rock.x + rock.w / 2 : p.x + p.w / 2;
+    const ty = rock ? rock.y + rock.h / 2 : p.y + p.h / 2;
+    const dx = tx - (e.x + e.w / 2);
+    const dy = ty - (e.y + e.h / 2);
     e.dir = dx < 0 ? -1 : 1;
 
     // 盾兵的朝向有转身延迟，冲刺绕后才有输出窗口
@@ -730,18 +1074,26 @@ function updateEnemies(dt) {
       if (e.turnCd <= 0) { e.facing = e.dir; e.turnCd = 0.7; }
     }
 
+    const spdMul = e.slowT > 0 ? e.slowMul : 1;
+    const touchingRock = rock &&
+      Math.abs((e.x + e.w / 2) - (rock.x + rock.w / 2)) < rock.w / 2 + e.w / 2 + 6 &&
+      Math.abs((e.y + e.h / 2) - (rock.y + rock.h / 2)) < rock.h / 2 + e.h / 2 + 6;
+
     if (e.stun <= 0) {
-      if (e.type === 'rusher') {
-        e.vx = e.dir * e.speed;
-      } else if (e.type === 'shield') {
-        e.vx = e.dir * e.speed;
+      if (e.type === 'rusher' || e.type === 'shield') {
+        if (touchingRock) {
+          e.vx = 0;
+          rock.hp -= e.touchDmg * dt * 1.4;   // 攻击岩土山
+        } else {
+          e.vx = e.dir * e.speed * spdMul;
+        }
       } else {
         e.vx = 0;
         e.atkCd -= dt;
         if (e.atkCd <= 0 && Math.abs(dx) < 220 && Math.abs(dy) < 90) {
-          e.atkCd = rand(1.6, 2.4);
+          e.atkCd = rand(1.6, 2.4) / (e.atkSlowT > 0 ? e.atkSlowMul : 1);
           const a = Math.atan2(dy, dx);
-          ebullets.push({ x: e.x + e.w / 2, y: e.y + e.h / 2, w: 5, h: 5, vx: Math.cos(a) * 118, vy: Math.sin(a) * 118, dmg: 8, life: 3 });
+          ebullets.push({ x: e.x + e.w / 2, y: e.y + e.h / 2, w: 5, h: 5, vx: Math.cos(a) * 118, vy: Math.sin(a) * 118, dmg: 8 * (e.weakT > 0 ? 0.6 : 1), life: 3 });
         }
       }
     } else {
@@ -782,7 +1134,7 @@ function updateEnemies(dt) {
     if (e.y > level.h + 100) { e.alive = false; continue; }
 
     // 接触伤害
-    if (aabb(e, p)) damagePlayer(e.touchDmg, e.x + e.w / 2);
+    if (aabb(e, p)) damagePlayer(e.touchDmg * (e.weakT > 0 ? 0.6 : 1), e.x + e.w / 2);
 
     // 冲撞型会撞碎高台
     if (e.type === 'rusher' && e.onGround && e.ground && e.ground.high && e.ground.hp > 0) {
@@ -799,13 +1151,15 @@ function updateBoss(b, dt, pAir) {
   b.atkCd -= dt;
   const dx = (p.x + p.w / 2) - (b.x + b.w / 2);
   if (!pAir) b.dir = dx < 0 ? -1 : 1;   // 失去目标时不转身
+  const spdMul = b.slowT > 0 ? b.slowMul : 1;
+  const atkMul = b.atkSlowT > 0 ? b.atkSlowMul : 1;
 
   if (b.state === 'idle') {
     if (pAir) {
       // 玩家腾空：原地待命，不发起新招式（已发动的招式仍会打完）
       b.vx = 0;
     } else {
-      b.vx = b.dir * 19;
+      b.vx = b.dir * 19 * spdMul;
       if (b.atkCd <= 0) {
         b.state = Math.random() < 0.5 ? 'charge' : 'slam';
         b.t = 0;
@@ -813,14 +1167,14 @@ function updateBoss(b, dt, pAir) {
       }
     }
   } else if (b.state === 'charge') {
-    b.vx = b.dir * 115;
-    if (b.t > 1.0) { b.state = 'idle'; b.atkCd = rand(1.6, 2.4); }
+    b.vx = b.dir * 115 * spdMul;
+    if (b.t > 1.0) { b.state = 'idle'; b.atkCd = rand(1.6, 2.4) / atkMul; }
   } else if (b.state === 'slam') {
     if (b.t < 0.5) {
       b.vx = 0;
       if (!b.jumped) { b.vy = -260; b.jumped = true; }   // 只起跳一次
     } else if (b.onGround) {
-      shocks.push({ x: b.x + b.w / 2, y: b.y + b.h, r: 0, max: 90, life: 0.3, dmg: 14, hit: new Set(), enemy: true });
+      shocks.push({ x: b.x + b.w / 2, y: b.y + b.h, r: 0, max: 90, life: 0.3, dmg: 14 * (b.weakT > 0 ? 0.6 : 1), hit: new Set(), enemy: true });
       shake = Math.max(shake, 6);
       // 砸碎附近高台
       for (const pl of level.plats) {
@@ -829,7 +1183,7 @@ function updateBoss(b, dt, pAir) {
           if (pl.hp <= 0) breakPlatform(pl);
         }
       }
-      b.state = 'idle'; b.atkCd = rand(1.8, 2.6);
+      b.state = 'idle'; b.atkCd = rand(1.8, 2.6) / atkMul;
     }
   }
 
@@ -839,7 +1193,7 @@ function updateBoss(b, dt, pAir) {
   }
   b.vy += CFG.gravity * dt;
   moveAndCollide(b, dt);
-  if (aabb(b, p)) damagePlayer(b.touchDmg, b.x + b.w / 2);
+  if (aabb(b, p)) damagePlayer(b.touchDmg * (b.weakT > 0 ? 0.6 : 1), b.x + b.w / 2);
 }
 
 function breakPlatform(pl) {
@@ -853,30 +1207,69 @@ function breakPlatform(pl) {
 }
 
 /* ==================== 弹道 ==================== */
+function explodeBomb(b) {
+  if (b._exploded) { b.life = 0; return; }
+  b._exploded = true;
+  b.life = 0;
+  blast(b.x, b.y, b.splash || 48, b.dmg, { color: '#ffcf6a', shake: 5 });
+  burst(b.x, b.y, '#ffcf6a', 20, 190);
+  addText(b.x, b.y - 14, '爆炸', '#ffcf6a');
+}
+
 function updateBullets(dt) {
   for (const b of bullets) {
+    if (b.gravity) b.vy += b.gravity * dt;
     b.x += b.vx * dt; b.y += b.vy * dt; b.life -= dt;
-    if (b.life <= 0) continue;
+
+    // 炸药物：碰到平台/地面或引信烧完即爆炸
+    if (b.kind === 'bomb') {
+      let hitGround = b.y > level.h + 20;
+      if (!hitGround && b.vy > 0) {
+        for (const pl of level.plats) {
+          if (pl.broken) continue;
+          if (aabb(b, pl)) { hitGround = true; break; }
+        }
+      }
+      if (hitGround || b.life <= 0) { explodeBomb(b); continue; }
+    } else if (b.life <= 0) continue;
 
     // 子弹穿过所有平台；只有可破坏高台在穿透时累计破坏
-    for (const pl of level.plats) {
-      if (pl.broken || !pl.high) continue;
-      if (b.ignore === pl) continue;
-      if (aabb(b, pl)) {
-        if (!b.hitPlats) b.hitPlats = new Set();
-        if (b.hitPlats.has(pl)) continue;
-        b.hitPlats.add(pl);
-        pl.hp -= 1;
-        addText(pl.x + pl.w / 2, pl.y - 6, '裂缝', '#c8a882');
-        burst(b.x, b.y, '#c8b090', 3, 60);
-        if (pl.hp <= 0) breakPlatform(pl);
+    if (b.kind !== 'bomb') {
+      for (const pl of level.plats) {
+        if (pl.broken || !pl.high) continue;
+        if (b.ignore === pl) continue;
+        if (aabb(b, pl)) {
+          if (!b.hitPlats) b.hitPlats = new Set();
+          if (b.hitPlats.has(pl)) continue;
+          b.hitPlats.add(pl);
+          pl.hp -= 1;
+          addText(pl.x + pl.w / 2, pl.y - 6, '裂缝', '#c8a882');
+          burst(b.x, b.y, '#c8b090', 3, 60);
+          if (pl.hp <= 0) breakPlatform(pl);
+        }
       }
     }
+
+    // 满级被动：可攻击冰山
+    for (const ic of icebergs) {
+      if (ic.dead || !ic.born || !ic.maxed) continue;
+      if (Math.hypot(b.x - ic.x, b.y - ic.y) < 26) {
+        ic.hp -= b.dmg;
+        burst(b.x, b.y, '#bfe6ff', 4, 70);
+        if (b.kind === 'bomb') explodeBomb(b); else b.life = 0;
+        break;
+      }
+    }
+    if (b.life <= 0) continue;
 
     for (const e of enemies) {
       if (!e.alive) continue;
       if (aabb(b, e)) {
+        if (b.kind === 'bomb') { explodeBomb(b); break; }
         damageEnemy(e, b.dmg, true);
+        if (b.splash > 0 && b.splashDmg > 0) {
+          blast(b.x, b.y, b.splash, b.splashDmg, { exclude: e, fromBullet: true, color: b.color });
+        }
         if (b.ice) { e.stun = Math.max(e.stun, 0.35); }
         if (b.chain) {
           for (const o of enemies) {
@@ -887,7 +1280,7 @@ function updateBullets(dt) {
             }
           }
         }
-        burst(b.x, b.y, '#ffd27a', 4, 80);
+        burst(b.x, b.y, b.color || '#ffd27a', 4, 80);
         b.life = 0;
         break;
       }
@@ -897,6 +1290,13 @@ function updateBullets(dt) {
 
   for (const b of ebullets) {
     b.x += b.vx * dt; b.y += b.vy * dt; b.life -= dt;
+    // 敌方子弹会被岩土山挡住并削减其耐久
+    if (b.life > 0) {
+      for (const rk of rocks) {
+        if (rk.dead) continue;
+        if (aabb(b, rk)) { rk.hp -= b.dmg; b.life = 0; burst(b.x, b.y, '#c8a882', 3, 50); break; }
+      }
+    }
     if (b.life > 0 && aabb(b, player)) {
       damagePlayer(b.dmg, b.x);
       b.life = 0;
@@ -928,6 +1328,14 @@ function updateShocks(dt) {
           s.hit.add(pl);
           pl.hp -= 1;
           if (pl.hp <= 0) breakPlatform(pl);
+        }
+      }
+      // 满级被动：火球也能打冰山
+      for (const ic of icebergs) {
+        if (ic.dead || !ic.born || !ic.maxed || s.hit.has(ic)) continue;
+        if (Math.hypot(ic.x - s.x, ic.y - s.y) < s.r + 20) {
+          s.hit.add(ic);
+          ic.hp -= s.dmg;
         }
       }
     }
@@ -1047,6 +1455,7 @@ function loop(ts) {
     updateEnemies(dt);
     updateBullets(dt);
     updateShocks(dt);
+    updateSpells(dt);
     updateLoot(dt);
     updateLevelLogic(dt);
     updateCamera(dt);
@@ -1076,6 +1485,7 @@ function render() {
   drawPlatforms();
   drawLoot();
   drawEnemies();
+  drawSpellEffects();
   drawBullets();
   drawPlayer();
   drawShocks();
@@ -1248,6 +1658,7 @@ function drawEnemies() {
       ctx.fillRect(e.x + e.w / 2 - bw / 2, e.y - 10, bw, 4);
       ctx.fillStyle = '#d2691e';
       ctx.fillRect(e.x + e.w / 2 - bw / 2, e.y - 10, bw * (e.hp / e.maxHp), 4);
+      if (e.freeze > 0) { ctx.fillStyle = 'rgba(159,208,255,0.5)'; ctx.fillRect(e.x - 1, e.y - 1, e.w + 2, e.h + 2); }
       ctx.globalAlpha = 1;
       continue;
     }
@@ -1274,16 +1685,124 @@ function drawEnemies() {
       ctx.fillStyle = '#e04b4a';
       ctx.fillRect(e.x, e.y - 5, e.w * (e.hp / e.maxHp), 2);
     }
+    if (e.freeze > 0) { ctx.fillStyle = 'rgba(159,208,255,0.5)'; ctx.fillRect(e.x - 1, e.y - 1, e.w + 2, e.h + 2); }
+    ctx.globalAlpha = 1;
+  }
+}
+
+function drawSpellEffects() {
+  // 延迟施法指示圈
+  for (const c of casts) {
+    const S = SPELLS[c.id];
+    const k = 1 - Math.max(0, c.t) / Math.max(0.01, c.maxT || 0.45);
+    ctx.globalAlpha = 0.35 + 0.35 * k;
+    ctx.strokeStyle = S.color;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.arc(c.x, c.y, S.radius * (0.55 + 0.45 * k), 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+  }
+  // 毒云
+  for (const pz of poisons) {
+    const pulse = 0.16 + 0.06 * Math.sin(pz.t * 6);
+    ctx.globalAlpha = pulse;
+    ctx.fillStyle = '#5fbf3a';
+    ctx.beginPath(); ctx.arc(pz.x, pz.y, pz.r, 0, Math.PI * 2); ctx.fill();
+    ctx.globalAlpha = 0.5;
+    ctx.strokeStyle = '#8fd46a';
+    ctx.beginPath(); ctx.arc(pz.x, pz.y, pz.r, 0, Math.PI * 2); ctx.stroke();
+    ctx.globalAlpha = 1;
+    for (let i = 0; i < 6; i++) {
+      const t = (pz.t * 0.6 + i * 0.37) % 1;
+      const bx = pz.x + Math.sin(i * 2.1 + pz.t) * (pz.r * 0.6);
+      const by = pz.y + pz.r * 0.5 - t * pz.r;
+      ctx.fillStyle = 'rgba(160,230,120,0.6)';
+      ctx.fillRect(bx, by, 3, 3);
+    }
+  }
+  // 岩土山
+  for (const rk of rocks) {
+    ctx.fillStyle = '#6e5d48';
+    ctx.fillRect(rk.x, rk.y, rk.w, rk.h);
+    ctx.fillStyle = '#8a7558';
+    ctx.fillRect(rk.x + 3, rk.y + 3, rk.w - 6, 8);
+    ctx.fillStyle = '#5a4b3a';
+    ctx.fillRect(rk.x + 6, rk.y + 15, rk.w - 12, 6);
+    ctx.fillRect(rk.x + 8, rk.y + 25, rk.w - 16, 5);
+    if (rk.hp < rk.maxHp) {
+      ctx.fillStyle = '#2a1f16';
+      ctx.fillRect(rk.x, rk.y - 6, rk.w, 3);
+      ctx.fillStyle = '#d8c09a';
+      ctx.fillRect(rk.x, rk.y - 6, rk.w * Math.max(0, rk.hp / rk.maxHp), 3);
+    }
+  }
+  // 冰山
+  for (const ic of icebergs) {
+    if (!ic.born) {
+      // 成形前：冰霜预兆
+      ctx.globalAlpha = 0.25;
+      ctx.fillStyle = '#9fd0ff';
+      ctx.beginPath(); ctx.arc(ic.x, ic.y, ic.r * 0.7, 0, Math.PI * 2); ctx.fill();
+      ctx.globalAlpha = 1;
+      continue;
+    }
+    const jitter = ic.t > ic.formT + ic.freezeDur - 0.4 ? rand(-1, 1) : 0;
+    ctx.globalAlpha = 0.88;
+    ctx.fillStyle = '#6fb7dd';
+    ctx.fillRect(ic.x - 22 + jitter, ic.y - 12, 44, 44);
+    ctx.fillStyle = '#8fd3f4';
+    ctx.fillRect(ic.x - 19 + jitter, ic.y - 30, 38, 46);
+    ctx.fillStyle = '#d6f2ff';
+    ctx.fillRect(ic.x - 12 + jitter, ic.y - 24, 7, 16);
+    ctx.fillRect(ic.x + 8 + jitter, ic.y - 10, 5, 12);
+    ctx.globalAlpha = 1;
+    if (ic.maxed) {
+      ctx.fillStyle = '#1f3340';
+      ctx.fillRect(ic.x - 20, ic.y - 40, 40, 3);
+      ctx.fillStyle = '#bfe6ff';
+      ctx.fillRect(ic.x - 20, ic.y - 40, 40 * Math.max(0, ic.hp / ic.maxHp), 3);
+    }
+  }
+  // 爆炸环
+  for (const bl of blasts) {
+    const k = bl.t / bl.dur;
+    ctx.globalAlpha = 1 - k;
+    ctx.strokeStyle = bl.color;
+    ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(bl.x, bl.y, bl.r * k, 0, Math.PI * 2); ctx.stroke();
+    ctx.lineWidth = 1;
     ctx.globalAlpha = 1;
   }
 }
 
 function drawBullets() {
   for (const b of bullets) {
-    ctx.fillStyle = b.chain ? '#d9b8ff' : '#ffd27a';
-    ctx.fillRect(b.x - 2, b.y - 1, 5, 3);
-    ctx.fillStyle = 'rgba(255,210,122,0.4)';
-    ctx.fillRect(b.x - 4, b.y - 1, 3, 2);
+    if (b.kind === 'arrow') {
+      const a = Math.atan2(b.vy, b.vx);
+      ctx.strokeStyle = b.color || '#c9e06a';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(b.x - Math.cos(a) * 7, b.y - Math.sin(a) * 7);
+      ctx.lineTo(b.x + Math.cos(a) * 3, b.y + Math.sin(a) * 3);
+      ctx.stroke();
+      ctx.lineWidth = 1;
+    } else if (b.kind === 'shell') {
+      ctx.fillStyle = b.color || '#ff9a4c';
+      ctx.fillRect(b.x - 4, b.y - 3, 8, 6);
+      ctx.fillStyle = '#ffe0b8';
+      ctx.fillRect(b.x - 1, b.y - 1, 3, 2);
+    } else if (b.kind === 'bomb') {
+      ctx.fillStyle = '#3a3020';
+      ctx.fillRect(b.x - 3, b.y - 3, 6, 6);
+      ctx.fillStyle = Math.floor(b.life * 14) % 2 ? '#ffd27a' : '#e0543a';
+      ctx.fillRect(b.x - 1, b.y - 5, 2, 2);
+    } else {
+      ctx.fillStyle = b.chain ? '#d9b8ff' : (b.color || '#ffd27a');
+      ctx.fillRect(b.x - 2, b.y - 1, 5, 3);
+      ctx.fillStyle = 'rgba(255,210,122,0.4)';
+      ctx.fillRect(b.x - 4, b.y - 1, 3, 2);
+    }
   }
   for (const b of ebullets) {
     ctx.fillStyle = '#c96bff';
@@ -1357,46 +1876,45 @@ function drawHUD() {
   ctx.fillStyle = '#e6edf3';
   ctx.fillText(Math.max(0, Math.ceil(p.hp)) + ' / ' + p.maxHp, 12, 29);
 
-  // ---- 武器槽 1：火器 ----
+  // ---- 武器槽 1：枪械 ----
+  const gun = curGun();
+  const gs = curGunState();
   drawSlot(118, 8, 88, 24, p.mode === 'gun');
+  ctx.fillStyle = p.mode === 'gun' ? gun.color : '#6b7d92';
+  ctx.fillText('1 ' + gun.name, 123, 17);
+  ctx.textAlign = 'right';
   ctx.fillStyle = p.mode === 'gun' ? '#f0c48a' : '#6b7d92';
-  ctx.fillText('火器', 123, 17);
-  ctx.fillStyle = p.mode === 'gun' ? '#3a3020' : '#2a3442';
-  ctx.fillRect(84 + 39, 10, 10, 8);   // 键位提示底
-  ctx.fillStyle = p.mode === 'gun' ? '#1b1208' : '#55657a';
-  ctx.fillText('1', 87 + 39, 17);
-
-  if (p.reloading > 0) {
+  ctx.fillText(gs.ammo + '/' + gun.mag, 201, 17);
+  ctx.textAlign = 'left';
+  if (gs.reloading > 0) {
     ctx.fillStyle = '#2a3442';
     ctx.fillRect(123, 21, 78, 6);
-    ctx.fillStyle = '#f0c48a';
-    ctx.fillRect(123, 21, 78 * (1 - p.reloading / p.reloadTotal), 6);
+    ctx.fillStyle = gun.color;
+    ctx.fillRect(123, 21, 78 * (1 - gs.reloading / gs.reloadTotal), 6);
   } else {
-    for (let i = 0; i < CFG.gun.mag; i++) {
-      ctx.globalAlpha = i < p.ammo ? 1 : 0.16;
-      ctx.fillStyle = '#f0c48a';
-      ctx.fillRect(123 + i * 9.5, 21, 7, 7);
+    const n = gun.mag, step = 78 / n;
+    for (let i = 0; i < n; i++) {
+      ctx.globalAlpha = i < gs.ammo ? 1 : 0.16;
+      ctx.fillStyle = gun.color;
+      ctx.fillRect(123 + i * step, 21, Math.max(3, step - 2), 7);
     }
     ctx.globalAlpha = 1;
   }
 
   // ---- 武器槽 2：法术 ----
+  const sp = curSpell();
+  const scd = p.spellCds[sp.id] || 0;
   drawSlot(212, 8, 70, 24, p.mode === 'spell');
-  ctx.fillStyle = p.mode === 'spell' ? '#ffb070' : '#6b7d92';
-  ctx.fillText('法术', 217, 17);
-  ctx.fillStyle = p.mode === 'spell' ? '#3a2a18' : '#2a3442';
-  ctx.fillRect(212 + 58, 10, 9, 8);
-  ctx.fillStyle = p.mode === 'spell' ? '#1b1208' : '#55657a';
-  ctx.fillText('2', 212 + 60, 17);
-
-  const spellReady = p.spellCd <= 0;
+  ctx.fillStyle = p.mode === 'spell' ? sp.color : '#6b7d92';
+  ctx.fillText('Q ' + sp.name, 217, 17);
+  const spellReady = scd <= 0;
   ctx.fillStyle = '#2a3442';
   ctx.fillRect(217, 21, 60, 6);
-  ctx.fillStyle = spellReady ? '#ff9a3c' : '#6a4a2a';
-  ctx.fillRect(217, 21, 60 * (spellReady ? 1 : 1 - p.spellCd / CFG.spell.cd), 6);
+  ctx.fillStyle = spellReady ? sp.color : '#4a4a4a';
+  ctx.fillRect(217, 21, 60 * (spellReady ? 1 : 1 - scd / sp.cd), 6);
   if (!spellReady) {
     ctx.fillStyle = '#c9a882';
-    ctx.fillText(p.spellCd.toFixed(1) + 's', 281, 26);
+    ctx.fillText(scd.toFixed(1) + 's', 281, 26);
   }
 
   // ---- 推击 ----
@@ -1437,9 +1955,9 @@ function drawHUD() {
   ctx.fillText(level.name + '　' + obj, W / 2, H - 10);
   ctx.textAlign = 'left';
 
-  // 切枪提示
+  // 切换提示
   ctx.fillStyle = '#55657a';
-  ctx.fillText('1 / 2 切换', 118, 40);
+  ctx.fillText('1-4 枪械 · Q 法术', 118, 40);
 }
 
 function drawSlot(x, y, w, h, active) {
@@ -1493,7 +2011,7 @@ const LEVEL_META = [
 function refreshHub() {
   document.getElementById('hub-mats').innerHTML = `强化石 <b>${meta.mats}</b> 枚`;
   document.getElementById('hub-weapon').innerHTML =
-    `火器强化 <b>+${meta.weaponLv - 1}</b> · 伤害 +${(meta.weaponLv - 1) * 10}%`;
+    `武器强化 <b>+${meta.weaponLv - 1}</b> · 伤害 +${(meta.weaponLv - 1) * 10}%`;
 
   // 关卡列表
   const list = document.getElementById('level-list');
@@ -1518,10 +2036,10 @@ function refreshHub() {
   const cost = 6 + meta.weaponLv * 4;
   const up = document.getElementById('hub-up');
   if (meta.weaponLv >= 10) {
-    up.textContent = '火器已满级 +9';
+    up.textContent = '武器已满级 +9（满级被动已解锁）';
     up.disabled = true;
   } else {
-    up.textContent = `强化火器（${cost} 强化石）`;
+    up.textContent = `强化武器（${cost} 强化石）`;
     up.disabled = meta.mats < cost;
   }
 
