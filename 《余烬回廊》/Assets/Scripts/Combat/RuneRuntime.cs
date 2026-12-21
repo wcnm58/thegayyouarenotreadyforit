@@ -299,12 +299,18 @@ namespace EmberCorridor
             FloatingText.Spawn(c + Vector2.up * 1.1f, "反震", new Color(0.62f, 0.86f, 1f, 1f), 0.95f);
         }
 
-        /// <summary>浴火（生存 6 件）：每关首次死亡时以 25% 生命复活。返回 true 表示已复活。</summary>
+        /// <summary>
+        /// 浴火（生存 6 件）：每关首次死亡时以 25% 生命复活。返回 true 表示已复活。
+        /// 若是掉出地图 / 跌到死亡线以下导致的死亡，复活时会把角色拉回最近的安全位置并清零刚体速度，
+        /// 否则角色仍停在死亡线下方，下一帧掉出屏幕判定会再次处决（而复活次数已用完）。
+        /// </summary>
         public bool TryRevive()
         {
             if (_health == null || !Loadout.Set6(RuneCategory.Survival) || _reviveUsed) return false;
             _reviveUsed = true;
             _health.Revive(0.25f);
+            if (_player != null && _player.transform.position.y < LevelManager.FallDeathY)
+                _player.RecoverToSafePosition();
             FloatingText.Spawn((Vector2)transform.position + Vector2.up * 1.2f, "浴火重生", new Color(1f, 0.62f, 0.32f, 1f), 1.05f);
             FlashEffect.Spawn(transform.position, 1.6f, new Color(1f, 0.6f, 0.3f, 0.85f), 0.3f);
             CameraFollow.Shake(0.3f, 0.2f);

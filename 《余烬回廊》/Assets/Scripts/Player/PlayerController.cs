@@ -80,6 +80,11 @@ namespace EmberCorridor
         private float _knockDuration;
         private Vector2 _knockVel;
 
+        // 出生点与「最近一次站稳的实心地面位置」：浴火复活 / 掉出地图拉回时使用
+        private Vector3 _spawnPosition;
+        private Vector3 _lastSafePosition;
+        public Vector3 LastSafePosition { get { return _lastSafePosition; } }
+
         private readonly Collider2D[] _groundHits = new Collider2D[8];
         // 当前被玩家忽略碰撞的单向平台（薄平台 / 可破坏高台），用于从下方穿过、不挂边
         private readonly HashSet<Collider2D> _ignoredOneWay = new HashSet<Collider2D>();
@@ -89,6 +94,8 @@ namespace EmberCorridor
         {
             Instance = this;
             Facing = 1;
+            _spawnPosition = transform.position;
+            _lastSafePosition = transform.position;
             _rb = GetComponent<Rigidbody2D>();
             BoxCollider = GetComponent<BoxCollider2D>();
             Health = GetComponent<Health>();
@@ -209,6 +216,9 @@ namespace EmberCorridor
                 _coyoteTimer = coyoteTime;
                 _groundDashReady = true;
                 _airDashReady = true;
+                // 记录最近一次站稳的实心地面（可破坏高台会塌，不算安全点），且必须在死亡线以上
+                if (bp == null && transform.position.y > LevelManager.FallDeathY + 0.5f)
+                    _lastSafePosition = transform.position;
             }
             else
             {
@@ -337,6 +347,47 @@ namespace EmberCorridor
                 cur.y = Mathf.Max(cur.y, velocity.y);
                 rb.SetVelocity(cur);
             }
+        }
+
+        /// <summary>
+        /// 浴火复活（掉出地图 / 跌到死亡线以下时）：把角色拉回最近一次站稳的实心地面位置（没有则回出生点），
+        /// 并清零刚体速度与临时移动状态（冲刺 / 击退 / 减速），避免复活后仍停在死亡线下方被下一帧再次处决。
+        /// 返回 true 表示已成功拉回安全位置。
+        /// </summary>
+        public bool RecoverToSafePosition()
+        {
+            if (_rb == null) return false;
+
+            Vector3 target = _lastSafePosition;
+            if (target.y <= LevelManager.FallDeathY + 0.5f) target = _spawnPosition;   // 兜底：出生点
+            if (target.y <= LevelManager.FallDeathY + 0.5f) return false;
+
+            _dashTimer = 0f;
+            _knockTimer = 0f;
+            _knockVel = Vector2.zero;
+            _slowTimer = 0f;
+            _slowFactor = 1f;
+            _coyoteTimer = 0f;
+            _jumpBufferTimer = 0f;
+            _groundDashReady = true;
+            _airDashReady = true;
+
+            // 恢复所有被忽略的单向平台碰撞，下一帧 UpdateOneWayCollisions 会按新位置重新判定
+            if (BoxCollider != null)
+            {
+                foreach (Collider2D c in _ignoredOneWay)
+                {
+                    if (c != null) Physics2D.IgnoreCollision(BoxCollider, c, false);
+                }
+            }
+            _ignoredOneWay.Clear();
+
+            _rb.gravityScale = gravityScale;
+            _rb.SetVelocity(Vector2.zero);
+            _rb.position = new Vector2(target.x, target.y);
+            transform.position = new Vector3(target.x, target.y, transform.position.z);
+            Physics2D.SyncTransforms();
+            return true;
         }
 
         /// <summary>

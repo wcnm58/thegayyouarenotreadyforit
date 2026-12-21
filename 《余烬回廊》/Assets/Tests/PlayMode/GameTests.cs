@@ -5151,6 +5151,80 @@ namespace EmberCorridor.Tests
             Assert.AreEqual(15, _gm.RunSpellShards, "Boss 关通关奖励 15 法术碎片");
             Assert.AreEqual(2, _gm.RunTalentPoints, "首领关通关 +2 天赋点");
         }
+
+        // ==================================================================
+        // 85. 浴火复活 × 掉出地图：6 件浴火从地图缺口掉下去，复活后回到最近的安全位置并清零刚体速度，
+        //     不会在下一帧继续触发死亡线；复活次数用完后再次掉出才判定失败
+        // ==================================================================
+        [UnityTest]
+        public IEnumerator Revive_FallOutOfMap_ReturnsToSafeGround_AndDoesNotDieAgain()
+        {
+            yield return Boot();
+            MetaProgress meta = _gm.Meta;
+            UnlockAllStoneSlots(meta);
+            SetStones(meta, Fill("zaisheng", 6), FillInt(3, 6));   // 6 紫生存类 = 生存 6 件套「浴火」
+            yield return StartCleanLevel(0);
+            PlayerController p = PlayerController.Instance;
+            Rigidbody2D rb = p.GetComponent<Rigidbody2D>();
+            Assert.IsNotNull(rb);
+            Assert.IsTrue(RuneRuntime.Instance.Loadout.Set6(RuneCategory.Survival), "6 紫生存类应触发生存 6 件套");
+            Assert.IsTrue(RuneRuntime.Instance.ReviveAvailable, "浴火复活应可用");
+
+            // 在出生点站稳，记录安全位置
+            p.Health.Init(100f);
+            yield return null;
+            yield return null;
+            Vector3 safe = p.transform.position;
+            Assert.Greater(safe.y, LevelManager.FallDeathY + 1f, "安全位置应在死亡线以上");
+            Assert.IsTrue(p.IsGrounded, "出生点应站稳在地面上");
+
+            // 从第一章地面缺口（x∈(22, 25.5)）上方自由下落，掉出屏幕
+            p.transform.position = new Vector3(23.75f, 3f, 0f);
+            rb.SetVelocity(Vector2.zero);
+
+            float t0 = Time.time;
+            while (RuneRuntime.Instance.ReviveAvailable && Time.time - t0 < 4f)
+            {
+                yield return null;
+            }
+            Assert.IsFalse(RuneRuntime.Instance.ReviveAvailable, "掉出屏幕应消耗浴火复活");
+            Assert.AreEqual(GameState.Playing, _gm.State, "浴火复活后应继续战斗，而不是进入结算");
+            Assert.IsFalse(p.Health.IsDead, "复活后不应处于死亡状态");
+            Assert.AreEqual(25f, p.Health.currentHp, 0.1f, "以 25% 最大生命复活");
+
+            // 复活瞬间：回到最近站稳的安全位置，且位于死亡线以上
+            Assert.AreEqual(safe.x, p.transform.position.x, 0.05f, "复活后应回到最近的安全位置（x）");
+            Assert.AreEqual(safe.y, p.transform.position.y, 0.05f, "复活后应回到最近的安全位置（y）");
+            Assert.Greater(p.transform.position.y, LevelManager.FallDeathY + 1f, "复活后必须位于死亡线以上");
+
+            // 直接验证「清零刚体速度」：给一个下落速度再拉回安全位置
+            rb.SetVelocity(new Vector2(6f, -12f));
+            Assert.IsTrue(p.RecoverToSafePosition(), "应能拉回安全位置");
+            Assert.AreEqual(0f, rb.GetVelocity().x, 0.0001f, "拉回后水平速度清零");
+            Assert.AreEqual(0f, rb.GetVelocity().y, 0.0001f, "拉回后垂直速度清零");
+
+            // 等待 1.2 秒：确认复活后不会继续触发死亡线（不死亡、不结算，稳稳站在安全位置）
+            float t1 = Time.time;
+            while (Time.time - t1 < 1.2f)
+            {
+                yield return null;
+                Assert.AreEqual(GameState.Playing, _gm.State, "复活后不应再触发掉出屏幕死亡");
+                Assert.IsFalse(p.Health.IsDead, "复活后不应再次死亡");
+            }
+            Assert.Greater(p.transform.position.y, LevelManager.FallDeathY + 1f, "1.2 秒后角色仍应在死亡线以上");
+            Assert.IsTrue(p.IsGrounded, "复活后应稳稳站在安全位置的地面上");
+
+            // 复活次数已用完：再次从缺口掉下去应正常判定失败
+            p.transform.position = new Vector3(23.75f, 3f, 0f);
+            rb.SetVelocity(Vector2.zero);
+            float t2 = Time.time;
+            while (_gm.State == GameState.Playing && Time.time - t2 < 4f)
+            {
+                yield return null;
+            }
+            Assert.AreEqual(GameState.Result, _gm.State, "复活次数用完后再次掉出屏幕应进入结算");
+            Assert.IsFalse(_gm.LastResultWon, "第二次掉出屏幕应判定失败");
+        }
     }
 }
 
