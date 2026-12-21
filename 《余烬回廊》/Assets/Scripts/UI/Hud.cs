@@ -31,6 +31,7 @@ namespace EmberCorridor
         private Vector2 _mouse;
 
         private bool _confirmReset;
+        private GameState _confirmResetState;                  // 记录「重置存档」一次确认所在的界面：切界面即取消确认，避免误触
         private string _prepHint = "";                         // 准备界面提示（栏位已满 / 槽位已满 / 镶嵌结果等）
         private bool _prepWarehouseOpen;                       // 战前准备界面内打开的符石仓库（全屏覆盖，返回时回到准备界面）
         private int _prepStonePage;                            // 准备界面「可镶嵌符石」快速列表分页（每页 3 条）
@@ -245,6 +246,12 @@ namespace EmberCorridor
                 _prepWarehouseOpen = false;
                 _prepStonePage = 0;
                 _prepHint = "";
+            }
+            // 重置存档必须两次确认都发生在同一界面：切换界面即取消第一次确认
+            if (gm.State != _confirmResetState)
+            {
+                _confirmReset = false;
+                _confirmResetState = gm.State;
             }
 
             // 只在对局内隐藏系统光标（用绘制的准星代替）；暂停菜单 / 准备界面需要系统光标点按钮
@@ -752,7 +759,14 @@ namespace EmberCorridor
             {
                 Application.Quit();
             }
-            Label(new Rect(cx + 94f, 598f, 190f, 22f), "存档自动保存", 11, ColDim);
+            Label(new Rect(cx + 94f, 598f, 190f, 22f), "自动保存 · 含备份", 11, ColDim);
+
+            // 读档恢复提示（存档损坏已从备份恢复 / 旧版存档已迁移 / 存档与备份均损坏）
+            if (!string.IsNullOrEmpty(SaveSystem.LastLoadNotice))
+            {
+                Label(new Rect(cx - 286f, 622f, 660f, 22f), SaveSystem.LastLoadNotice, 12,
+                    new Color(1f, 0.72f, 0.42f, 1f), TextAnchor.MiddleLeft);
+            }
 
             Label(new Rect(0f, 668f, vw, 26f),
                 "A / D 移动 · 空格 跳跃 · 右键 冲刺 · 左键 攻击 · 1-3 选当前栏位 · Q 切换武器 / 法术 · R 装填",

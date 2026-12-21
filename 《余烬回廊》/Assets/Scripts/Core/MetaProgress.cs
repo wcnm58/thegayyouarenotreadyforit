@@ -11,13 +11,14 @@ namespace EmberCorridor
         DropRate = 2   // 掉落数量：×1 → ×2（每级提高）
     }
 
-    /// <summary>
-    /// 局外存档数据（强化石、武器碎片、法术碎片、天赋点、武器 / 法术解锁与升级、符石背包与镶嵌、通关记录、二周目困难模式）。
-    /// 这是纯 C# 类，不引用 UnityEngine，方便单测；读写由 SaveSystem 用 PlayerPrefs + JsonUtility 完成。
-    /// </summary>
-    [Serializable]
-    public class MetaProgress
-    {
+        /// <summary>局外存档数据（强化石、武器碎片、法术碎片、天赋点、武器 / 法术解锁与升级、符石背包与镶嵌、通关记录、二周目困难模式）。</summary>
+        /// <remarks>纯 C# 类，不引用 UnityEngine；读写与校验由 SaveSystem 用文件 JSON（JsonUtility）完成，Normalize 负责非法字段修复。</remarks>
+        [Serializable]
+        public class MetaProgress
+        {
+            /// <summary>资源类字段的合法上限：超过视为非法数据，读档时夹回该值。</summary>
+            public const int MaxResource = 9999999;
+
         public const int MaxWeaponLv = 10;        // 每把武器 / 每个法术的强化等级 1..10（HUD 显示为 Lv 1..10，满级 +54% 伤害）
         public const int LevelCount = 21;         // 3 章 × 每章 7 关
         public const int LoadoutSize = 2;         // 武器栏位 / 法术栏位基础容量 2（天赋「武器栏位」满级 +1 → 3）
@@ -762,13 +763,15 @@ namespace EmberCorridor
             return levelIndex >= 0 && levelIndex < LevelCount;
         }
 
-        /// <summary>读档后修正非法数据（JsonUtility 对缺失字段会给默认值 / null）。</summary>
-        public void Normalize()
+        /// <summary>读档后检查并修正非法数据（JsonUtility 对缺失字段会给默认值 / null）。返回发现并修复的非法字段数量（0 = 数据合法）。</summary>
+        public int Normalize()
         {
-            if (materials < 0) materials = 0;
-            if (weaponShards < 0) weaponShards = 0;
-            if (spellShards < 0) spellShards = 0;
-            if (talentPoints < 0) talentPoints = 0;
+            int repairs = 0;
+
+            materials = ClampRepair(materials, 0, MaxResource, ref repairs);
+            weaponShards = ClampRepair(weaponShards, 0, MaxResource, ref repairs);
+            spellShards = ClampRepair(spellShards, 0, MaxResource, ref repairs);
+            talentPoints = ClampRepair(talentPoints, 0, MaxResource, ref repairs);
 
             // 武器 / 法术解锁与等级数组（旧存档缺字段时：补齐长度并回到初始解锁 0 / 1）
             bool[] oldWU = weaponUnlocked;
@@ -781,36 +784,50 @@ namespace EmberCorridor
             spellLevels = new int[SpellCount];
             bool hasOldWeapons = oldWU != null && oldWU.Length == WeaponCount;
             bool hasOldSpells = oldSU != null && oldSU.Length == SpellCount;
+            if (oldWU != null && !hasOldWeapons) repairs++;          // 数组长度非法
+            if (oldSU != null && !hasOldSpells) repairs++;
             for (int i = 0; i < WeaponCount; i++)
             {
                 weaponUnlocked[i] = hasOldWeapons ? oldWU[i] : (i == 0 || i == 1);
                 int lv = (oldWL != null && i < oldWL.Length) ? oldWL[i] : 1;
-                weaponLevels[i] = Math.Max(1, Math.Min(MaxWeaponLv, lv));
+                int fixedLv = Math.Max(1, Math.Min(MaxWeaponLv, lv));
+                if (fixedLv != lv) repairs++;                        // 等级越界
+                weaponLevels[i] = fixedLv;
             }
             for (int i = 0; i < SpellCount; i++)
             {
                 spellUnlocked[i] = hasOldSpells ? oldSU[i] : (i == 0 || i == 1);
                 int lv = (oldSL != null && i < oldSL.Length) ? oldSL[i] : 1;
-                spellLevels[i] = Math.Max(1, Math.Min(MaxWeaponLv, lv));
+                int fixedLv = Math.Max(1, Math.Min(MaxWeaponLv, lv));
+                if (fixedLv != lv) repairs++;
+                spellLevels[i] = fixedLv;
             }
             // 至少保证默认武器 / 法术可用（旧存档 / 异常数据兜底）
-            if (!weaponUnlocked[0] && !weaponUnlocked[1]) weaponUnlocked[0] = true;
-            if (!spellUnlocked[0] && !spellUnlocked[1]) spellUnlocked[0] = true;
+            if (!weaponUnlocked[0] && !weaponUnlocked[1]) { weaponUnlocked[0] = true; repairs++; }
+            if (!spellUnlocked[0] && !spellUnlocked[1]) { spellUnlocked[0] = true; repairs++; }
 
-            talentLoadout = Math.Max(0, Math.Min(TalentLoadoutMax, talentLoadout));
-            talentHp = Math.Max(0, Math.Min(TalentHpMax, talentHp));
-            talentDrop = Math.Max(0, Math.Min(TalentDropMax, talentDrop));
+            talentLoadout = ClampRepair(talentLoadout, 0, TalentLoadoutMax, ref repairs);
+            talentHp = ClampRepair(talentHp, 0, TalentHpMax, ref repairs);
+            talentDrop = ClampRepair(talentDrop, 0, TalentDropMax, ref repairs);
 
             // 武器 / 法术栏位：按当前容量与已解锁项整理（旧存档缺字段时回落到默认）
+            List<int> oldWeaponLoadout = weaponLoadout;
+            List<int> oldSpellLoadout = spellLoadout;
             weaponLoadout = new List<int>(SanitizeLoadout(weaponLoadout, WeaponDatabase.Guns.Length, 0, 1, LoadoutCapacity, weaponUnlocked));
             spellLoadout = new List<int>(SanitizeLoadout(spellLoadout, SpellDatabase.Spells.Length, 0, 1, LoadoutCapacity, spellUnlocked));
-            if (stones == null) stones = new List<RuneStone>();
+            if (!SameIntList(oldWeaponLoadout, weaponLoadout)) repairs++;   // 重复 / 越界 / 未解锁 / 超容量
+            if (!SameIntList(oldSpellLoadout, spellLoadout)) repairs++;
+
+            if (stones == null) { stones = new List<RuneStone>(); repairs++; }
             for (int i = stones.Count - 1; i >= 0; i--)
             {
                 RuneStone st = stones[i];
-                if (st == null || RuneDatabase.IndexOf(st.id) < 0) { stones.RemoveAt(i); continue; }
-                st.rarity = st.RarityIndex;
+                if (st == null || RuneDatabase.IndexOf(st.id) < 0) { stones.RemoveAt(i); repairs++; continue; }   // 未知符石
+                int r = st.RarityIndex;
+                if (st.rarity != r) { st.rarity = r; repairs++; }
+                float mulBefore = st.valueMul;
                 st.valueMul = RuneDatabase.NormalizeValueMul(st.valueMul);   // 旧存档（0）回到中间值，越界夹回 ±10%
+                if (float.IsNaN(mulBefore) || Math.Abs(mulBefore - st.valueMul) > 0.0001f) repairs++;
             }
             if (cleared == null || cleared.Length != LevelCount)
             {
@@ -820,10 +837,11 @@ namespace EmberCorridor
                     for (int i = 0; i < cleared.Length && i < LevelCount; i++) fixedArr[i] = cleared[i];
                 }
                 cleared = fixedArr;
+                repairs++;
             }
 
             // 困难模式：未解锁时强制关闭
-            if (!HardModeUnlocked) hardMode = false;
+            if (!HardModeUnlocked && hardMode) { hardMode = false; repairs++; }
 
             // 挑战记录数组兼容旧存档 / 异常数据
             if (bestRaceTime == null || bestRaceTime.Length != LevelCount)
@@ -834,15 +852,20 @@ namespace EmberCorridor
                     for (int i = 0; i < bestRaceTime.Length && i < LevelCount; i++) fixedTimes[i] = bestRaceTime[i];
                 }
                 bestRaceTime = fixedTimes;
+                repairs++;
             }
             for (int i = 0; i < bestRaceTime.Length; i++)
             {
-                if (bestRaceTime[i] < 0f || float.IsNaN(bestRaceTime[i])) bestRaceTime[i] = 0f;
+                if (bestRaceTime[i] < 0f || float.IsNaN(bestRaceTime[i]) || float.IsInfinity(bestRaceTime[i]))
+                {
+                    bestRaceTime[i] = 0f;
+                    repairs++;
+                }
             }
-            if (bestHighScore < 0) bestHighScore = 0;
-            if (bestHighScoreKills < 0) bestHighScoreKills = 0;
-            if (bestSurvivalTime < 0f || float.IsNaN(bestSurvivalTime)) bestSurvivalTime = 0f;
-            if (bestSurvivalWave < 0) bestSurvivalWave = 0;
+            if (bestHighScore < 0) { bestHighScore = 0; repairs++; }
+            if (bestHighScoreKills < 0) { bestHighScoreKills = 0; repairs++; }
+            if (bestSurvivalTime < 0f || float.IsNaN(bestSurvivalTime) || float.IsInfinity(bestSurvivalTime)) { bestSurvivalTime = 0f; repairs++; }
+            if (bestSurvivalWave < 0) { bestSurvivalWave = 0; repairs++; }
 
             // 镶嵌数量不能超过已解锁槽位（旧存档 / 异常数据兜底）
             int slots = UnlockedSlotCount;
@@ -852,8 +875,24 @@ namespace EmberCorridor
                 RuneStone st = stones[i];
                 if (st == null || !st.equipped) continue;
                 eq++;
-                if (eq > slots) st.equipped = false;
+                if (eq > slots) { st.equipped = false; repairs++; }
             }
+            return repairs;
+        }
+
+        private static int ClampRepair(int value, int min, int max, ref int repairs)
+        {
+            int fixedValue = Math.Max(min, Math.Min(max, value));
+            if (fixedValue != value) repairs++;
+            return fixedValue;
+        }
+
+        private static bool SameIntList(List<int> a, List<int> b)
+        {
+            if (a == null || b == null) return a == b;
+            if (a.Count != b.Count) return false;
+            for (int i = 0; i < a.Count; i++) if (a[i] != b[i]) return false;
+            return true;
         }
     }
 }

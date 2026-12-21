@@ -1,5 +1,6 @@
 using System.Collections;
 using System.Collections.Generic;
+using System.IO;
 using System.Reflection;
 using NUnit.Framework;
 using UnityEngine;
@@ -18,16 +19,20 @@ namespace EmberCorridor.Tests
     {
         private GameObject _root;
         private GameManager _gm;
-        private bool _hadSave;
-        private string _savedSave;
+        private string _testSaveDir;
+        private bool _hadLegacySave;
+        private string _savedLegacySave;
 
         [SetUp]
         public void SetUp()
         {
             Time.timeScale = 1f;
             ThrowSolver.AimMode = ThrowAimMode.ThroughCursor;
-            _hadSave = PlayerPrefs.HasKey(SaveSystem.SaveKey);
-            _savedSave = _hadSave ? PlayerPrefs.GetString(SaveSystem.SaveKey, "") : null;
+            // 存档测试隔离：读写指向临时目录，不碰玩家真实存档（Save/ 下三个文件）
+            _testSaveDir = Path.Combine(Application.temporaryCachePath, "EmberSaveTests_" + System.Guid.NewGuid().ToString("N"));
+            SaveSystem.DirectoryOverride = _testSaveDir;
+            _hadLegacySave = PlayerPrefs.HasKey(SaveSystem.SaveKey);
+            _savedLegacySave = _hadLegacySave ? PlayerPrefs.GetString(SaveSystem.SaveKey, "") : null;
         }
 
         [TearDown]
@@ -45,8 +50,10 @@ namespace EmberCorridor.Tests
             RockWall.ClearAll();
             PoisonCloud.ClearAll();
 
-            // 还原测试前的真实存档
-            if (_hadSave) PlayerPrefs.SetString(SaveSystem.SaveKey, _savedSave);
+            // 还原存档环境：取消目录覆盖、删掉测试临时存档目录、还原旧版 PlayerPrefs 键
+            SaveSystem.DirectoryOverride = null;
+            try { if (Directory.Exists(_testSaveDir)) Directory.Delete(_testSaveDir, true); } catch { }
+            if (_hadLegacySave) PlayerPrefs.SetString(SaveSystem.SaveKey, _savedLegacySave);
             else PlayerPrefs.DeleteKey(SaveSystem.SaveKey);
             PlayerPrefs.Save();
         }
@@ -5224,6 +5231,215 @@ namespace EmberCorridor.Tests
             }
             Assert.AreEqual(GameState.Result, _gm.State, "复活次数用完后再次掉出屏幕应进入结算");
             Assert.IsFalse(_gm.LastResultWon, "第二次掉出屏幕应判定失败");
+        }
+
+        // ==================================================================
+        // 86. 文件型存档：Save/ 下 save.json / save_backup.json / save_temp.json，写临时→校验→替换→轮换备份；
+        //     正式存档损坏自动读备份并保留损坏文件；两份都坏回全新进度且不丢损坏现场
+        // ==================================================================
+        [Test]
+        public void SaveSystem_FileLayout_BackupRotation_AndCorruptFallback()
+        {
+            Assert.AreEqual("save.json", Path.GetFileName(SaveSystem.SavePath));
+            Assert.AreEqual("save_backup.json", Path.GetFileName(SaveSystem.BackupPath));
+            Assert.AreEqual("save_temp.json", Path.GetFileName(SaveSystem.TempPath));
+            // 正式运行时目录为 persistentDataPath/Save/
+            SaveSystem.DirectoryOverride = null;
+            Assert.AreEqual("Save", Path.GetFileName(SaveSystem.SaveDirectory), "存档目录名为 Save");
+            StringAssert.EndsWith(Path.Combine("Save", "save.json"), SaveSystem.SavePath, "正式存档为 Save/save.json");
+            SaveSystem.DirectoryOverride = _testSaveDir;
+
+            SaveSystem.Delete();
+            Assert.IsFalse(File.Exists(SaveSystem.SavePath), "清空后没有正式存档");
+
+            // 首次保存：只有正式存档，没有备份
+            MetaProgress a = new MetaProgress();
+            a.materials = 111;
+            a.cleared[0] = true;
+            Assert.IsTrue(SaveSystem.Save(a), "首次保存成功");
+            Assert.IsTrue(File.Exists(SaveSystem.SavePath), "写入正式存档 save.json");
+            Assert.IsFalse(File.Exists(SaveSystem.TempPath), "临时文件写完后不残留");
+            Assert.IsFalse(File.Exists(SaveSystem.BackupPath), "首次保存没有上一份备份");
+            string mainText = File.ReadAllText(SaveSystem.SavePath);
+            StringAssert.Contains("\"version\": 1", mainText, "存档带版本号");
+            StringAssert.Contains("\"data\"", mainText, "存档包含进度数据");
+            StringAssert.Contains("\"savedAtUtc\"", mainText, "存档带写入时间");
+
+            // 第二次保存：上一份正式存档轮换为备份
+            MetaProgress b = new MetaProgress();
+            b.materials = 222;
+            b.cleared[0] = true;
+            b.cleared[1] = true;
+            Assert.IsTrue(SaveSystem.Save(b));
+            Assert.IsTrue(File.Exists(SaveSystem.BackupPath), "第二次保存把上一份轮换为备份");
+            StringAssert.Contains("111", File.ReadAllText(SaveSystem.BackupPath), "备份 = 上一份存档");
+            StringAssert.Contains("222", File.ReadAllText(SaveSystem.SavePath), "正式存档 = 最新一份");
+            Assert.AreEqual(222, SaveSystem.Load().materials);
+            Assert.AreEqual(SaveLoadSource.Main, SaveSystem.LastLoadSource);
+            Assert.AreEqual("", SaveSystem.LastLoadNotice, "正常读档没有提示");
+
+            // 正式存档损坏：自动读备份、把正式存档恢复成备份内容，损坏文件保留为 save_corrupt.json
+            File.WriteAllText(SaveSystem.SavePath, "{ \"version\": 1, \"data\": { \"materials\": 99, TRUNCATED");
+            MetaProgress recovered = SaveSystem.Load();
+            Assert.AreEqual(SaveLoadSource.Backup, SaveSystem.LastLoadSource, "正式存档损坏时自动读取备份");
+            Assert.AreEqual(111, recovered.materials, "恢复的是上一份备份进度");
+            Assert.IsTrue(File.Exists(SaveSystem.CorruptPath), "损坏的正式存档保留为 save_corrupt.json");
+            StringAssert.Contains("TRUNCATED", File.ReadAllText(SaveSystem.CorruptPath), "保留的是损坏现场");
+            Assert.IsNotEmpty(SaveSystem.LastLoadNotice, "给玩家恢复提示");
+            Assert.IsFalse(File.Exists(SaveSystem.TempPath), "恢复后无临时文件残留");
+            MetaProgress again = SaveSystem.Load();
+            Assert.AreEqual(SaveLoadSource.Main, SaveSystem.LastLoadSource, "恢复后正式存档可正常读取");
+            Assert.AreEqual(111, again.materials);
+
+            // 恢复后再保存：损坏文件不能顶掉备份，备份仍是上一份有效存档
+            MetaProgress c = new MetaProgress();
+            c.materials = 333;
+            Assert.IsTrue(SaveSystem.Save(c));
+            Assert.AreEqual(333, SaveSystem.Load().materials);
+            StringAssert.Contains("111", File.ReadAllText(SaveSystem.BackupPath), "备份保持为上一份有效存档");
+
+            // 正式存档与备份都损坏：返回全新进度，两份损坏文件都保留
+            File.WriteAllText(SaveSystem.SavePath, "not json at all");
+            File.WriteAllText(SaveSystem.BackupPath, "also broken");
+            MetaProgress fresh = SaveSystem.Load();
+            Assert.AreEqual(SaveLoadSource.New, SaveSystem.LastLoadSource, "两份都损坏时回到全新进度");
+            Assert.AreEqual(0, fresh.materials);
+            Assert.IsTrue(File.Exists(SaveSystem.CorruptPath) && File.Exists(SaveSystem.BackupCorruptPath), "两份损坏存档分别保留");
+            Assert.IsNotEmpty(SaveSystem.LastLoadNotice);
+
+            // 之后玩家有操作触发保存：损坏文件已隔离，新存档正常写入，不会把损坏内容当成备份
+            Assert.IsTrue(SaveSystem.Save(fresh));
+            Assert.IsTrue(File.Exists(SaveSystem.SavePath));
+            Assert.IsFalse(File.Exists(SaveSystem.BackupPath), "没有合法旧存档时不产生备份");
+            Assert.AreEqual(0, SaveSystem.Load().materials);
+        }
+
+        // ==================================================================
+        // 87. 存档版本与非法字段检查：负资源 / 越界等级 / 未知符石 / 超槽位镶嵌等自动修复；
+        //     版本高于当前支持的存档不直接读取（保留现场并回退）
+        // ==================================================================
+        [Test]
+        public void SaveSystem_InvalidFieldsRepaired_AndNewerVersionRejected()
+        {
+            SaveSystem.Delete();
+
+            // 直接写入带非法字段的存档（绕过 Save 的写入校验）
+            MetaProgress dirty = new MetaProgress();
+            dirty.materials = -50;
+            dirty.weaponShards = MetaProgress.MaxResource + 100;
+            dirty.talentPoints = -3;
+            dirty.weaponLevels[0] = 99;
+            dirty.spellLevels[0] = -4;
+            dirty.talentHp = 99;
+            dirty.talentDrop = -1;
+            dirty.talentLoadout = 7;
+            dirty.stones.Add(new RuneStone("not_a_rune", 4));          // 未知符石
+            dirty.stones.Add(new RuneStone("lianji", 99));             // 稀有度越界
+            dirty.stones.Add(new RuneStone("zaisheng", 4, true, 5f));  // 波动倍率越界
+            dirty.bestRaceTime[0] = -12f;
+            dirty.bestSurvivalTime = -1f;
+            dirty.hardMode = true;   // 未通关 21 关却打开了困难模式
+
+            Directory.CreateDirectory(SaveSystem.SaveDirectory);
+            File.WriteAllText(SaveSystem.SavePath,
+                JsonUtility.ToJson(new SaveEnvelope { version = SaveSystem.CurrentVersion, savedAtUtc = "test", data = dirty }, true));
+
+            MetaProgress loaded = SaveSystem.Load();
+            Assert.AreEqual(SaveLoadSource.Main, SaveSystem.LastLoadSource, "字段非法的存档仍可读取并修复");
+            Assert.Greater(SaveSystem.LastRepairCount, 0, "非法字段检查应报告并修复问题");
+            Assert.AreEqual(0, loaded.materials, "负资源 → 0");
+            Assert.AreEqual(MetaProgress.MaxResource, loaded.weaponShards, "超上限资源夹回上限");
+            Assert.AreEqual(0, loaded.talentPoints);
+            Assert.AreEqual(MetaProgress.MaxWeaponLv, loaded.WeaponLevel(0), "越界等级夹回 Lv10");
+            Assert.AreEqual(1, loaded.spellLevels[0], "等级下限 1");
+            Assert.AreEqual(MetaProgress.TalentHpMax, loaded.talentHp);
+            Assert.AreEqual(0, loaded.talentDrop);
+            Assert.AreEqual(MetaProgress.TalentLoadoutMax, loaded.talentLoadout);
+            Assert.AreEqual(2, loaded.stones.Count, "未知符石被移除");
+            Assert.AreEqual("lianji", loaded.stones[0].id);
+            Assert.AreEqual(4, loaded.stones[0].rarity, "稀有度夹回 0..4");
+            Assert.AreEqual(1.1f, loaded.stones[1].valueMul, 0.0001f, "波动倍率夹回 ±10%");
+            Assert.AreEqual(0f, loaded.bestRaceTime[0]);
+            Assert.AreEqual(0f, loaded.bestSurvivalTime);
+            Assert.IsFalse(loaded.hardMode, "未解锁时困难模式强制关闭");
+
+            // 修复后重新保存 → 再读档不再报告任何非法字段
+            Assert.IsTrue(SaveSystem.Save(loaded));
+            Assert.AreEqual(0, SaveSystem.LastRepairCount, "保存校验时数据已合法");
+            SaveSystem.Load();
+            Assert.AreEqual(0, SaveSystem.LastRepairCount, "合法存档读档不产生修复");
+
+            // 版本高于当前支持的存档：不直接读取，保留为损坏文件，回到全新进度
+            File.WriteAllText(SaveSystem.SavePath,
+                JsonUtility.ToJson(new SaveEnvelope { version = SaveSystem.CurrentVersion + 5, savedAtUtc = "future", data = new MetaProgress() }, true));
+            if (File.Exists(SaveSystem.BackupPath)) File.Delete(SaveSystem.BackupPath);
+            MetaProgress afterFuture = SaveSystem.Load();
+            Assert.AreEqual(SaveLoadSource.New, SaveSystem.LastLoadSource, "版本高于当前支持的存档不直接读取");
+            Assert.AreEqual(0, afterFuture.materials);
+            Assert.IsTrue(File.Exists(SaveSystem.CorruptPath), "高版本存档保留为 save_corrupt.json，不丢数据");
+            StringAssert.Contains("\"version\"", File.ReadAllText(SaveSystem.CorruptPath));
+            Assert.IsNotEmpty(SaveSystem.LastLoadNotice);
+        }
+
+        // ==================================================================
+        // 88. 旧版存档迁移（PlayerPrefs / 无版本号旧文件）+ 玩家主动重置会清掉正式 / 备份 / 损坏 / 旧键
+        // ==================================================================
+        [UnityTest]
+        public IEnumerator SaveSystem_LegacyMigration_AndResetClearsBackupAndLegacy()
+        {
+            yield return Boot();   // ResetSave 在测试目录建好全新存档
+            SaveSystem.Delete();
+            Assert.IsFalse(File.Exists(SaveSystem.SavePath));
+
+            // 旧版 PlayerPrefs 存档（无版本号，直接是 MetaProgress JSON）→ 自动迁移为文件存档
+            MetaProgress legacy = new MetaProgress();
+            legacy.materials = 77;
+            legacy.weaponShards = 9;
+            legacy.cleared[0] = true;
+            legacy.cleared[1] = true;
+            legacy.AddStone(new RuneStone("lianji", 3));
+            PlayerPrefs.SetString(SaveSystem.SaveKey, JsonUtility.ToJson(legacy));
+            PlayerPrefs.Save();
+
+            MetaProgress migrated = SaveSystem.Load();
+            Assert.AreEqual(SaveLoadSource.Legacy, SaveSystem.LastLoadSource, "旧版 PlayerPrefs 存档自动迁移");
+            Assert.AreEqual(77, migrated.materials, "迁移保留旧进度");
+            Assert.AreEqual(9, migrated.weaponShards);
+            Assert.IsTrue(migrated.cleared[0] && migrated.cleared[1]);
+            Assert.AreEqual(1, migrated.stones.Count);
+            Assert.IsTrue(File.Exists(SaveSystem.SavePath), "迁移后写入新的文件存档");
+            StringAssert.Contains("\"version\": 1", File.ReadAllText(SaveSystem.SavePath), "迁移后带版本号");
+            Assert.IsFalse(PlayerPrefs.HasKey(SaveSystem.SaveKey), "迁移成功后删除旧 PlayerPrefs 键");
+            Assert.IsNotEmpty(SaveSystem.LastLoadNotice);
+            MetaProgress reloaded = SaveSystem.Load();
+            Assert.AreEqual(SaveLoadSource.Main, SaveSystem.LastLoadSource, "迁移后下次启动直接读文件存档");
+            Assert.AreEqual(77, reloaded.materials);
+
+            // 无版本号的旧格式文件放在 save.json 也能按旧版本迁移读取
+            MetaProgress oldFile = new MetaProgress();
+            oldFile.materials = 88;
+            File.WriteAllText(SaveSystem.SavePath, JsonUtility.ToJson(oldFile));
+            MetaProgress fromOldFile = SaveSystem.Load();
+            Assert.AreEqual(SaveLoadSource.Main, SaveSystem.LastLoadSource);
+            Assert.AreEqual(88, fromOldFile.materials, "无版本号的旧格式文件按旧版本迁移读取");
+
+            // 玩家主动重置：正式 / 备份 / 损坏 / 旧版键全部清除，不会「复活」旧进度
+            _gm.Meta.materials = 555;
+            SaveSystem.Save(_gm.Meta);
+            _gm.Meta.materials = 666;
+            SaveSystem.Save(_gm.Meta);
+            Assert.IsTrue(File.Exists(SaveSystem.BackupPath), "重置前存在备份");
+            File.WriteAllText(SaveSystem.CorruptPath, "corrupt");
+            PlayerPrefs.SetString(SaveSystem.SaveKey, JsonUtility.ToJson(legacy));
+            _gm.ResetSave();
+            Assert.IsFalse(File.Exists(SaveSystem.BackupPath), "重置后不保留旧备份");
+            Assert.IsFalse(File.Exists(SaveSystem.CorruptPath), "重置后不保留损坏文件");
+            Assert.IsFalse(PlayerPrefs.HasKey(SaveSystem.SaveKey), "重置后清掉旧版 PlayerPrefs 键");
+            Assert.AreEqual(0, _gm.Meta.materials, "重置后为全新进度");
+            MetaProgress afterReset = SaveSystem.Load();
+            Assert.AreEqual(SaveLoadSource.Main, SaveSystem.LastLoadSource, "重置后读到的是新的正式存档");
+            Assert.AreEqual(0, afterReset.materials, "重置后读档不会恢复旧进度");
+            Assert.IsFalse(afterReset.cleared[0], "通关记录一并清空");
         }
     }
 }

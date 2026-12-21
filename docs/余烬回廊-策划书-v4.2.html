@@ -72,7 +72,7 @@ section[role="cover"] { page: cover; }
 <section role="cover">
 <p class="cover-title">2D 像素横版射击动作游戏<br>《余烬回廊》游戏策划书</p>
 <p class="cover-sub">立项策划书 · 内部执行版</p>
-<p class="cover-meta">文档版本　v4.1</p>
+<p class="cover-meta">文档版本　v4.2</p>
 <p class="cover-meta">编制日期　2026 年 12 月</p>
 <p class="cover-meta">团队规模　3 人　|　目标周期　18 个月</p>
 </section>
@@ -229,7 +229,7 @@ section[role="cover"] { page: cover; }
 <table>
 <thead><tr><th style="width:28%">项目</th><th>内容</th></tr></thead>
 <tbody>
-<tr><td>文档版本</td><td>v4.1</td></tr>
+<tr><td>文档版本</td><td>v4.2</td></tr>
 <tr><td>编制日期</td><td>2026 年 12 月</td></tr>
 <tr><td>文档性质</td><td>立项策划书（内部执行版）</td></tr>
 <tr><td>项目代号</td><td>余烬回廊（暂定）</td></tr>
@@ -884,6 +884,7 @@ section[role="cover"] { page: cover; }
 <p><strong>v3.3 调整</strong>：第三章首领在单条追踪激光后再追加一轮三条分散射线（中间一条按同样方式瞄准玩家，两侧各偏 ±18°，射线之间留有躲避空隙）；飞行怪改为第二章起出现，第一章关卡、防守关与首领召唤均先不加入。</p>
 <p><strong>v4.0 局外成长重做</strong>：新增二周目困难模式（通关 21 关解锁：怪物数量 ×1.4 / 血量 ×1.5 / 掉落 ×2）；重做武器升级为军械库（每种武器与法术独立解锁与 Lv1–10 升级，局内掉落武器碎片 / 法术碎片 / 强化石，一周目约可升满一半）；新增天赋树（武器栏位 / 最大血量 / 掉落数量，满级 3+3 栏位、300 血、掉落翻倍；一周目 24 点可点满一半）；武器与法术栏位共用数字键 1–3，Q 切换武器 / 法术模式。</p>
 <p><strong>v4.1 复活修正</strong>：浴火复活与掉出屏幕死亡不再冲突——掉出地图 / 跌到死亡线以下时同样可以复活，复活瞬间回到最近一次站稳的实心地面位置（可破坏高台不算安全点；没有可用安全点时回出生点），并清零刚体速度与冲刺 / 击退 / 减速等临时移动状态；复活后不会在下一帧继续触发掉出屏幕死亡，复活次数用完后再次掉出才判定失败。</p>
+<p><strong>v4.2 存档系统加强</strong>：PlayerPrefs 改为文件型 JSON 存档（Save/save.json、save_backup.json、save_temp.json），保存走「写临时文件 → 回读校验 → 原子替换 → 旧正式存档轮换为备份」；加入存档版本号与旧版本迁移、非法字段检查与修复、损坏时自动读取备份并保留损坏文件；玩家主动重置存档仍需二次确认（切换界面自动取消第一次确认）。</p>
 <p>但四段模板本身不是全部。21 关如果都用同一种节奏，玩家打到第十章就会腻——重复感来自「每关做的事一样」，而不是「关卡长得一样」。所以每关还要叠加两层变化。</p>
 <p><strong>第一层：三种关卡骨架轮换。</strong></p>
 <table>
@@ -1057,9 +1058,20 @@ section[role="cover"] { page: cover; }
 <tr><td>助战 AI</td><td>悬浮跟随、索敌、仇恨、伤害上限</td><td>高，建议后置</td></tr>
 <tr><td>竞速计时</td><td>帧级计时，固定种子重放</td><td>中，需保证确定性</td></tr>
 <tr><td>排行榜</td><td>云端接口 + 本地缓存</td><td>高，需服务端与反作弊</td></tr>
+<tr><td>存档系统</td><td>文件型 JSON（Save/save.json + 备份 + 临时文件）、原子写入与回读校验、版本号与迁移、非法字段修复、损坏自动回退备份</td><td>低</td></tr>
 </tbody>
 </table>
 
+<h3>存档系统（v4.2：文件化 JSON + 双备份 + 版本迁移）</h3>
+<p>正式版存档不再使用 PlayerPrefs，改为 <code>persistentDataPath/Save/</code> 下的纯文本 JSON 文件，便于人工排查与后续接入 Steam Cloud 同步：</p>
+<ul>
+<li><strong>文件</strong>：<code>save.json</code>（正式存档）、<code>save_backup.json</code>（上一份备份）、<code>save_temp.json</code>（写入临时文件）；损坏的存档不删除，保留为 <code>save_corrupt.json</code> / <code>save_backup_corrupt.json</code> 供人工恢复。</li>
+<li><strong>保存流程</strong>：① 写入 <code>save_temp.json</code> → ② 回读校验（可解析、版本匹配、字段完整合法）→ ③ 原子替换正式存档（旧正式存档自动轮换为备份）→ ④ 保留上一份备份。任一步失败都放弃本次写入，不破坏已有的正式存档与备份。</li>
+<li><strong>版本号与迁移</strong>：文件外壳为 <code>{ version, savedAtUtc, data }</code>，当前版本 1；无版本号的旧存档（旧 PlayerPrefs 键 <code>yhlh_save_v1</code> 与旧格式文件）自动按 v0 迁移，旧键迁移成功后删除。</li>
+<li><strong>非法字段检查</strong>：读档时逐项校验并修复（负资源 / 超上限资源、越界等级与天赋、未知符石、稀有度与波动倍率越界、超槽位镶嵌、重复 / 未解锁 / 超容量栏位、负的挑战记录等），修复数量记录在日志中。</li>
+<li><strong>损坏恢复</strong>：正式存档损坏时自动读取备份并用备份恢复正式存档，主界面提示「已从备份恢复进度」；正式存档与备份都损坏时回到全新进度，两份损坏文件分别保留。</li>
+<li><strong>删除存档</strong>：仅由玩家在主界面 / 营地点击「重置存档」并在同一界面二次确认后执行，同时清除正式、备份、临时、损坏文件与旧版 PlayerPrefs 键（重置后旧进度不会复活）；切换界面会自动取消第一次确认。</li>
+</ul>
 <h2 id="s15-3">15.3 排行榜方案</h2>
 <ul>
 <li>方案 A（本地方案）：成绩存本地，通过轻量云函数上传拉取。成本低，易被改存档。</li>
