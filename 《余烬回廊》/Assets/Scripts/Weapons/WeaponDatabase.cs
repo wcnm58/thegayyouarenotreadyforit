@@ -68,6 +68,32 @@ namespace EmberCorridor
             }
         };
 
+        /// <summary>
+        /// 存档兼容用的稳定武器 ID 顺序（与 Guns 下标一一对应）。
+        /// 旧存档的 weaponUnlocked / weaponLevels / weaponLoadout 都按数组下标存储：
+        /// 以后新增武器只能追加到末尾，绝不能调整 Guns 顺序或改动已有武器的 id，否则旧存档的解锁 / 等级 / 装备会错位。
+        /// （测试 94 锁定该映射；若将来要重排，必须在 SaveSystem 迁移里先按 id 重映射下标。）
+        /// </summary>
+        public static readonly string[] StableIds = { "bow", "musket", "cannon", "bomb", "firework" };
+
+        /// <summary>按稳定武器 ID 查下标（找不到返回 -1）。</summary>
+        public static int IndexOfId(string id)
+        {
+            if (string.IsNullOrEmpty(id)) return -1;
+            for (int i = 0; i < Guns.Length; i++)
+            {
+                if (Guns[i].id == id) return i;
+            }
+            return -1;
+        }
+
+        /// <summary>按武器下标取稳定 ID（越界返回空字符串）。</summary>
+        public static string IdAt(int index)
+        {
+            if (index < 0 || index >= Guns.Length) return "";
+            return Guns[index].id;
+        }
+
         public static WeaponDef ById(string id)
         {
             for (int i = 0; i < Guns.Length; i++)

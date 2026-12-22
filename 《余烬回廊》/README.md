@@ -55,6 +55,7 @@
 - **v4.2 存档系统**：PlayerPrefs 改为文件型 JSON 存档，见下方「存档」小节（测试 86–88）
 - **v4.3 天赋点与自爆兵**：天赋点重复获取收紧——普通模式首领关（每次 +2）与困难模式所有关卡（普通关 +1 / 首领关 +2）可重复获得，普通模式普通关仅首次通关 +1、重复通关不再给点；新增**飞行自爆兵**（14 血 / 速度 4.8 / 接触玩家后停在原地，0.8 秒引信延迟后自爆，对 2.4 格内的玩家与附近怪物造成 26 点伤害，引信期间闪烁膨胀、离开范围即可躲避），仅简单模式第三章与困难模式所有关卡出现（推进关名册、防守关出怪池、首领召唤均遵循；测试 89–91）
 - **v4.4 生存模式上限与压力测试**：同屏敌人上限改为 14 + 2×(波次−1)、封顶 **36**（第 12 波达到）；敌人血量 / 伤害倍率改为渐近软上限（×3.2 / ×2.2）；每波开场保底混入飞行怪（封顶 4 只）与飞行自爆兵（封顶 3 只），出怪池中两者占比逐波提高；`Projectile` 范围查询缓冲区 48 → 64 且填满时回退全量查询（爆炸 / 烟花炮 / 敌人寻地 / 玩家落地检测），密集怪群下不会漏结算（测试 92–93）
+- **v4.5 工程重构（无玩法改动）**：`Enemy.cs` 按职责拆为 partial 三文件——`Enemy.cs`（核心）/ `EnemyStatusEffects.cs`（状态效果）/ `EnemyBossController.cs`（首领行为）；`WeaponDatabase` 新增稳定武器 ID 表 `StableIds` 与 `IndexOfId/IdAt`，锁定下标 ↔ ID 映射以保护旧存档（新增武器只能追加末尾；测试 94）；架构与后续路线见 `docs/ARCHITECTURE.md`
 - **烟花炮**：基础 44 伤，路径与爆炸均 ×0.5（对单低于对单武器、对 2 目标高于火枪）
 
 ## 主界面与挑战模式
@@ -132,18 +133,23 @@ Assets/
   Scripts/                       (EmberCorridor.Runtime.asmdef)
     Core/     GameManager（主界面/流程/挑战模式/存档/营地操作） LevelManager（建关/通关/刷怪/挑战波次）
               LevelData（3 章 × 7 关数据） MetaProgress（局外成长纯逻辑） SaveSystem
-              Pickup RuneUtil
+              Pickup RuneUtil CodexData RuneDatabase
     Player/   PlayerController（移动/跳跃/冲刺/推击） PlayerShooter（枪/槽位/瞄准） AimGuide（弹道预览计算）
-    Weapons/  WeaponDef WeaponDatabase WeaponRuntime（纯 C#，可单测）
+    Weapons/  WeaponDef WeaponDatabase（含稳定武器 ID 表 StableIds） WeaponRuntime（纯 C#，可单测）
     Spells/   SpellDatabase SpellCaster SpellWorld SpellBottle Iceberg RockWall PoisonCloud
-    Combat/   Health Enemy Projectile
+    Combat/   Health Projectile
+              Enemy.cs（核心：数据 / Spawn / 受伤死亡 / 调度 / 近战 / 行走寻路 / 飞行怪 / 自爆兵 / 射手 / 视觉）
+              EnemyStatusEffects.cs（partial：减速 / 攻速降低 / 冰冻 / 虚弱 / 眩晕击退 / 灼烧）
+              EnemyBossController.cs（partial：首领血条 / 招式循环 / 追踪激光与三重射线 / 蓄力冲击波 / 分身 / 召唤）
     World/    GroundMarker BreakablePlatform CameraFollow Backdrop（渐变天空背景板）
     UI/       Hud（IMGUI：营地 / HUD / 结算 / 准星）
     Util/     SpriteFactory FloatingText FlashEffect Rb2DCompat ThrowSolver（抛物线求解/采样）
   Editor/     EmberSceneBuilder（菜单生成场景） EmberAutoOpenScene
-  Tests/PlayMode/   GameTests.cs（24 项 PlayMode 自动化测试）
+  Tests/PlayMode/   GameTests.cs（94 项 PlayMode 自动化测试）
   EmberCorridor/Scenes/Main.unity
 ```
+
+架构说明与后续重构路线（HUD 迁移 UGUI/UI Toolkit、数据迁移 ScriptableObject、测试按系统拆分等）见仓库根目录 `docs/ARCHITECTURE.md`。
 
 所有游戏对象（地形、玩家、敌人、掉落、弹道、法术效果、远景剪影、背景板）都由代码在运行时创建，不依赖外部美术资源：
 - **背景板** `Backdrop`：按章节配色生成渐变天空 + 星点 + 底部余烬雾（挂在相机下铺满视野）；每关另有远景剪影（断柱 / 残拱 / 残塔）
@@ -160,7 +166,7 @@ Unity.exe -batchmode -nographics -projectPath <工程路径> \
   -runTests -testPlatform PlayMode -testResults results.xml
 ```
 
-93 项测试全部通过（约 2 分钟）：局外成长逻辑、3 章 × 7 关结构（每章 5 推进 + 1 防守 + 1 首领）、21 关全部可进入、武器装填状态机、营地→关卡→营地流程、防守关刷怪计时通关、攀爬关 BOSS 与无可破坏平台、子弹穿平台 / 打高台 / 命中台上敌人、盾兵正面减伤、玩家腾空怪物待命、四个法术与满级被动；投掷相关回归覆盖 **抛物线穿过准星、准星与落点同在解析抛物线上、落点随准星平滑移动不黏边、越过边缘掉出平台回收、直线/抛物线瞄准预览、炸药抛物线实际落点爆炸、从平台下方穿过平台**；另含 **角色掉出屏幕判定死亡（无视无敌帧）**、**被冰冻敌人不攻击贴近的玩家**、**射手近身盲区（贴近不开火、无接触伤害）**、**跳跃高度提升约 20% 且覆盖所有平台层差 / 冰壳显示**、**主界面与竞速选关流程 / 竞速记录**、**高分挑战刷怪计分与最高分记录**、**生存模式波次成长与死亡记录**、**投掷瞄准旧方案可作为选项切换（默认仍为穿过准星）**；v3.x / v4.0 新增用例覆盖遭遇战区与出怪高峰/低谷、飞行怪与章节限制、首领三重射线与蓄力冲击波击退减速、单向平台手动忽略碰撞、远程怪跨空隙寻路、困难模式、军械库逐件升级、天赋树、碎片掉落与收集、浴火复活掉出地图、文件存档（写入校验 / 备份轮换 / 损坏回退 / 非法字段修复 / 旧版迁移 / 重置清除）、天赋点重复获取规则、飞行自爆兵（追踪 / 贴附引信 / 自爆伤害玩家与怪物 / 引信期间躲避 / 出现章节限制）、生存模式长时间压力测试（同屏上限 / 数值软上限 / 波次组合）、范围查询缓冲区溢出兜底（完整清单见 `Assets/Tests/PlayMode/GameTests.cs`）。
+94 项测试全部通过（约 2 分钟）：局外成长逻辑、3 章 × 7 关结构（每章 5 推进 + 1 防守 + 1 首领）、21 关全部可进入、武器装填状态机、营地→关卡→营地流程、防守关刷怪计时通关、攀爬关 BOSS 与无可破坏平台、子弹穿平台 / 打高台 / 命中台上敌人、盾兵正面减伤、玩家腾空怪物待命、四个法术与满级被动；投掷相关回归覆盖 **抛物线穿过准星、准星与落点同在解析抛物线上、落点随准星平滑移动不黏边、越过边缘掉出平台回收、直线/抛物线瞄准预览、炸药抛物线实际落点爆炸、从平台下方穿过平台**；另含 **角色掉出屏幕判定死亡（无视无敌帧）**、**被冰冻敌人不攻击贴近的玩家**、**射手近身盲区（贴近不开火、无接触伤害）**、**跳跃高度提升约 20% 且覆盖所有平台层差 / 冰壳显示**、**主界面与竞速选关流程 / 竞速记录**、**高分挑战刷怪计分与最高分记录**、**生存模式波次成长与死亡记录**、**投掷瞄准旧方案可作为选项切换（默认仍为穿过准星）**；v3.x / v4.0 新增用例覆盖遭遇战区与出怪高峰/低谷、飞行怪与章节限制、首领三重射线与蓄力冲击波击退减速、单向平台手动忽略碰撞、远程怪跨空隙寻路、困难模式、军械库逐件升级、天赋树、碎片掉落与收集、浴火复活掉出地图、文件存档（写入校验 / 备份轮换 / 损坏回退 / 非法字段修复 / 旧版迁移 / 重置清除）、天赋点重复获取规则、飞行自爆兵（追踪 / 贴附引信 / 自爆伤害玩家与怪物 / 引信期间躲避 / 出现章节限制）、生存模式长时间压力测试（同屏上限 / 数值软上限 / 波次组合）、范围查询缓冲区溢出兜底（完整清单见 `Assets/Tests/PlayMode/GameTests.cs`）。
 
 ## 这一版顺手修掉的问题
 

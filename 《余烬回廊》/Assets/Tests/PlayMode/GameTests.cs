@@ -5913,6 +5913,33 @@ namespace EmberCorridor.Tests
             Enemy.DestroyAll();
             yield return null;
         }
+
+        // ==================================================================
+        // 94. 稳定武器 / 法术 ID：旧存档按数组下标存储解锁、等级与装备，映射顺序必须保持不变
+        // ==================================================================
+        [Test]
+        public void WeaponAndSpellStableIds_AreLocked_ForSaveCompatibility()
+        {
+            // 武器：下标 ↔ 稳定 id 一一对应，数量与 MetaProgress.WeaponCount 一致（旧存档数组长度）
+            Assert.AreEqual(MetaProgress.WeaponCount, WeaponDatabase.Guns.Length, "武器数量与存档数组长度一致");
+            Assert.AreEqual(MetaProgress.WeaponCount, WeaponDatabase.StableIds.Length, "稳定 ID 表覆盖全部武器");
+            CollectionAssert.AllItemsAreUnique(WeaponDatabase.StableIds, "武器稳定 ID 不能重复");
+            for (int i = 0; i < WeaponDatabase.Guns.Length; i++)
+            {
+                Assert.AreEqual(WeaponDatabase.StableIds[i], WeaponDatabase.Guns[i].id, "第 " + i + " 把武器 id 必须保持稳定（新增武器只能追加到末尾）");
+                Assert.AreEqual(i, WeaponDatabase.IndexOfId(WeaponDatabase.StableIds[i]), "按稳定 ID 应能查回原下标");
+                Assert.AreEqual(WeaponDatabase.StableIds[i], WeaponDatabase.IdAt(i), "下标应取回稳定 ID");
+            }
+            Assert.AreEqual(-1, WeaponDatabase.IndexOfId("not_a_weapon"), "未知 ID 返回 -1");
+            Assert.AreEqual("", WeaponDatabase.IdAt(99), "越界下标返回空字符串");
+
+            // 法术：数组顺序与 SpellId 枚举值一一对应（枚举值即存档下标，不能重排）
+            Assert.AreEqual(MetaProgress.SpellCount, SpellDatabase.Spells.Length, "法术数量与存档数组长度一致");
+            for (int i = 0; i < SpellDatabase.Spells.Length; i++)
+            {
+                Assert.AreEqual((SpellId)i, SpellDatabase.Spells[i].id, "第 " + i + " 个法术的枚举值必须保持稳定");
+            }
+        }
     }
 }
 
