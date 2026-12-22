@@ -2901,11 +2901,13 @@ namespace EmberCorridor.Tests
                 Assert.GreaterOrEqual(CodexDatabase.Spells[i].stats.Length, 3);
             }
 
-            Assert.AreEqual(4, CodexDatabase.Monsters.Length, "怪物图鉴：冲锋兵 / 射手 / 盾兵 / 飞行怪");
+            Assert.AreEqual(5, CodexDatabase.Monsters.Length, "怪物图鉴：冲锋兵 / 射手 / 盾兵 / 飞行怪 / 飞行自爆兵");
             Assert.AreEqual("冲锋兵", CodexDatabase.Monsters[0].name);
             Assert.AreEqual("射手", CodexDatabase.Monsters[1].name);
             Assert.AreEqual("盾兵", CodexDatabase.Monsters[2].name);
             Assert.AreEqual("飞行怪", CodexDatabase.Monsters[3].name);
+            Assert.AreEqual("飞行自爆兵", CodexDatabase.Monsters[4].name);
+            Assert.IsTrue(CodexDatabase.Monsters[4].summary.Contains("引信"), "自爆兵图鉴应说明引信延迟可躲避");
             foreach (CodexEntry m in CodexDatabase.Monsters)
             {
                 Assert.IsFalse(string.IsNullOrEmpty(m.summary));
@@ -5440,6 +5442,289 @@ namespace EmberCorridor.Tests
             Assert.AreEqual(SaveLoadSource.Main, SaveSystem.LastLoadSource, "重置后读到的是新的正式存档");
             Assert.AreEqual(0, afterReset.materials, "重置后读档不会恢复旧进度");
             Assert.IsFalse(afterReset.cleared[0], "通关记录一并清空");
+        }
+
+        // ==================================================================
+        // 89. 天赋点重复获取规则：普通模式首领关 / 困难模式所有关卡可重复获得；普通模式普通关仅首次通关给点
+        // ==================================================================
+        [UnityTest]
+        public IEnumerator TalentPoints_OnlyBossOrHardMode_GrantOnRepeatClear()
+        {
+            yield return Boot();   // 全新存档
+            MetaProgress meta = _gm.Meta;
+
+            // ---- 普通模式普通关（1-1 推进）：首次 +1，重复通关 +0 ----
+            _gm.StartLevel(0);
+            yield return null;
+            _gm.WinLevel();
+            yield return null;
+            Assert.AreEqual(1, _gm.RunTalentPoints, "普通关首次通关 +1 天赋点");
+            Assert.AreEqual(1, meta.talentPoints);
+            _gm.EnterHub();
+            yield return null;
+
+            _gm.StartLevel(0);
+            yield return null;
+            _gm.WinLevel();
+            yield return null;
+            Assert.AreEqual(0, _gm.RunTalentPoints, "普通关重复通关不再给天赋点");
+            Assert.AreEqual(1, meta.talentPoints, "天赋点总数不增加");
+            _gm.EnterHub();
+            yield return null;
+
+            // 普通模式防守关（1-4，同样不是首领关）：首次 +1，重复 +0
+            _gm.StartLevel(LevelDatabase.IndexOf(0, 3));
+            yield return null;
+            _gm.WinLevel();
+            yield return null;
+            Assert.AreEqual(1, _gm.RunTalentPoints, "普通模式防守关首次通关 +1");
+            _gm.EnterHub();
+            yield return null;
+            _gm.StartLevel(LevelDatabase.IndexOf(0, 3));
+            yield return null;
+            _gm.WinLevel();
+            yield return null;
+            Assert.AreEqual(0, _gm.RunTalentPoints, "普通模式防守关重复通关不再给点");
+            _gm.EnterHub();
+            yield return null;
+
+            // ---- 普通模式首领关（1-7）：每次通关 +2，可重复 ----
+            _gm.StartLevel(LevelDatabase.IndexOf(0, 6));
+            yield return null;
+            _gm.WinLevel();
+            yield return null;
+            Assert.AreEqual(2, _gm.RunTalentPoints, "首领关首次通关 +2 天赋点");
+            int before = meta.talentPoints;
+            _gm.EnterHub();
+            yield return null;
+            _gm.StartLevel(LevelDatabase.IndexOf(0, 6));
+            yield return null;
+            _gm.WinLevel();
+            yield return null;
+            Assert.AreEqual(2, _gm.RunTalentPoints, "普通模式首领关重复通关仍 +2");
+            Assert.AreEqual(before + 2, meta.talentPoints, "首领关可重复获取天赋点");
+            _gm.EnterHub();
+            yield return null;
+
+            // ---- 困难模式：所有关卡（含普通关）重复通关都给点 ----
+            for (int i = 0; i < MetaProgress.LevelCount; i++) meta.MarkCleared(i);
+            Assert.IsTrue(meta.ToggleHardMode(), "通关 21 关后可开启困难模式");
+            Assert.IsTrue(meta.HardModeActive);
+
+            _gm.StartLevel(0);   // 1-1 困难（已通关过的普通关）
+            yield return null;
+            Assert.IsTrue(_gm.IsHardRun && _gm.Level.HardMode, "应为困难模式闯关");
+            _gm.WinLevel();
+            yield return null;
+            Assert.AreEqual(1, _gm.RunTalentPoints, "困难模式普通关通关 +1");
+            _gm.EnterHub();
+            yield return null;
+            before = meta.talentPoints;
+            _gm.StartLevel(0);
+            yield return null;
+            _gm.WinLevel();
+            yield return null;
+            Assert.AreEqual(1, _gm.RunTalentPoints, "困难模式普通关重复通关仍给天赋点");
+            Assert.AreEqual(before + 1, meta.talentPoints);
+            _gm.EnterHub();
+            yield return null;
+
+            _gm.StartLevel(LevelDatabase.IndexOf(0, 6));   // 1-7 困难首领
+            yield return null;
+            _gm.WinLevel();
+            yield return null;
+            Assert.AreEqual(2, _gm.RunTalentPoints, "困难模式首领关通关 +2");
+            _gm.EnterHub();
+            yield return null;
+            before = meta.talentPoints;
+            _gm.StartLevel(LevelDatabase.IndexOf(0, 6));
+            yield return null;
+            _gm.WinLevel();
+            yield return null;
+            Assert.AreEqual(2, _gm.RunTalentPoints, "困难模式首领关重复通关仍 +2");
+            Assert.AreEqual(before + 2, meta.talentPoints);
+        }
+
+        // ==================================================================
+        // 90. 飞行自爆兵：血量极低 / 移速快 / 接触玩家后停在原地引信延迟 → 自爆伤害附近玩家与怪物；
+        //     引信期间玩家离开爆炸范围即可躲避
+        // ==================================================================
+        [UnityTest]
+        public IEnumerator Bomber_HomesToPlayer_FusesAndExplodes_HurtsPlayerAndMonsters_PlayerCanDodge()
+        {
+            yield return Boot();
+            yield return StartCleanLevel(0);
+            PlayerController p = PlayerController.Instance;
+            MovePlayerAway(8f);       // 站在 x=8 的地面上
+            yield return null;
+            yield return null;
+
+            // ---- 基础属性：血量极低、移速快、无重力 ----
+            Assert.AreEqual(14f, Enemy.BomberBaseHp, 0.001f, "自爆兵基础血量极低");
+            Assert.Less(Enemy.BomberBaseHp, Enemy.FlyerBaseHp, "自爆兵血量低于飞行怪");
+            Assert.Greater(Enemy.BomberSpeed, Enemy.RusherSpeed, "自爆兵移速快于冲锋兵");
+            Assert.Greater(Enemy.BomberFuseTime, 0.3f, "贴附后应有可躲避的引信延迟");
+
+            // ---- 场景 1：玩家站着不动 → 被炸到；附近怪物同样被炸到 ----
+            p.Health.Init(100f);
+            Enemy bomber = Enemy.Spawn(EnemyKind.Bomber, new Vector2(10.2f, 3f));
+            yield return null;
+            Assert.IsNotNull(bomber);
+            Assert.IsTrue(bomber.IsBomber, "应为飞行自爆兵");
+            Assert.AreEqual(Enemy.BomberBaseHp, bomber.Health.maxHp, 0.01f, "1-1 无章节倍率：血量 = 基础血量");
+            Assert.GreaterOrEqual(bomber.MoveSpeed, Enemy.BomberSpeed * Enemy.SpeedVarianceMin - 0.001f, "移速快（含 ±10% 波动）");
+            Assert.LessOrEqual(bomber.MoveSpeed, Enemy.BomberSpeed * Enemy.SpeedVarianceMax + 0.001f);
+            Rigidbody2D brb = bomber.GetComponent<Rigidbody2D>();
+            Assert.AreEqual(0f, brb.gravityScale, 0.001f, "自爆兵飞行不受重力");
+            Assert.IsFalse(bomber.IsBomberAttached, "初始尚未贴附");
+
+            // 等它追到玩家身上：停住 + 开始引信
+            float t0 = Time.time;
+            while (!bomber.IsBomberAttached && Time.time - t0 < 3f) yield return null;
+            Assert.IsTrue(bomber.IsBomberAttached, "自爆兵接触玩家后应进入引信状态");
+            Vector3 attachPos = bomber.transform.position;
+            Assert.Less(Vector2.Distance(attachPos, p.transform.position), 1.2f, "自爆兵应停在玩家位置附近");
+            yield return null;
+            Assert.LessOrEqual(brb.GetVelocity().magnitude, 0.05f, "贴附后停在原地（刚体速度清零）");
+            Assert.Less(Vector2.Distance(bomber.transform.position, attachPos), 0.05f, "引信期间停留在原地不移动");
+            Assert.Greater(bomber.BomberFuseRemaining, 0f, "引信倒计时进行中");
+            Assert.LessOrEqual(bomber.BomberFuseRemaining, Enemy.BomberFuseTime);
+            Assert.AreEqual(100f, p.Health.currentHp, 0.01f, "贴附瞬间不造成伤害（有引信延迟）");
+
+            // 在爆炸点附近放一只高血量怪物（射手站桩不接近玩家），验证自爆也会伤害附近怪物
+            Enemy bystander = Enemy.Spawn(EnemyKind.Shooter, new Vector2(attachPos.x + 0.9f, 0f));
+            bystander.Health.Init(500f);
+            float hp0 = p.Health.currentHp;
+            t0 = Time.time;
+            while (bomber != null && bomber.IsAlive && Time.time - t0 < 2f) yield return null;
+            Assert.IsTrue(bomber == null || !bomber.IsAlive, "引信结束后自爆兵死亡");
+            Assert.AreEqual(hp0 - Enemy.BomberBlastDamage, p.Health.currentHp, 0.05f, "爆炸范围内的玩家受到自爆伤害");
+            Assert.AreEqual(500f - Enemy.BomberBlastDamage, bystander.Health.currentHp, 0.05f, "爆炸范围内的怪物同样受到自爆伤害");
+            if (bystander != null) bystander.TakeDamage(99999f, DamageSource.Other, 0f);
+            yield return null;
+
+            // ---- 场景 2：引信期间把玩家拉开 → 自爆兵留在原地，玩家躲开伤害 ----
+            Enemy.DestroyAll();
+            yield return null;
+            p.Health.Init(100f);
+            MovePlayerAway(8f);
+            yield return null;
+            Enemy bomber2 = Enemy.Spawn(EnemyKind.Bomber, new Vector2(9.5f, 2.5f));
+            yield return null;
+            t0 = Time.time;
+            while (!bomber2.IsBomberAttached && Time.time - t0 < 3f) yield return null;
+            Assert.IsTrue(bomber2.IsBomberAttached, "第二只自爆兵同样会贴上玩家");
+            float hpBefore = p.Health.currentHp;
+            Vector3 stayed = bomber2.transform.position;
+            MovePlayerAway(stayed.x - 6f);   // 引信期间离开爆炸范围 6 格
+            yield return null;
+            Assert.Less(Vector2.Distance(bomber2.transform.position, stayed), 0.1f, "玩家跑开后自爆兵仍停在原位置完成引信");
+            t0 = Time.time;
+            while (bomber2 != null && bomber2.IsAlive && Time.time - t0 < 2f) yield return null;
+            Assert.IsTrue(bomber2 == null || !bomber2.IsAlive || bomber2.BomberExploded, "自爆兵最终引爆");
+            Assert.AreEqual(hpBefore, p.Health.currentHp, 0.01f, "引信期间离开爆炸范围即可躲避自爆伤害");
+        }
+
+        // ==================================================================
+        // 91. 飞行自爆兵出现范围：简单模式仅第三章 / 困难模式所有关卡；第一、二章普通模式与挑战模式不出现
+        // ==================================================================
+        [UnityTest]
+        public IEnumerator Bomber_OnlyInChapter3Normal_OrHardModeAnyLevel()
+        {
+            yield return Boot();
+
+            // ---- 推进关名册：第一、二章不含自爆兵，第三章包含 ----
+            for (int i = 0; i < LevelDatabase.Levels.Length; i++)
+            {
+                LevelDef lv = LevelDatabase.Levels[i];
+                if (lv.type != LevelType.Advance) continue;
+                bool has = false;
+                foreach (ZoneSpec z in lv.zones) foreach (EnemyKind k in z.roster) if (k == EnemyKind.Bomber) has = true;
+                if (lv.chapter >= 2) Assert.IsTrue(has, "第三章推进关名册应出现自爆兵：" + lv.Code);
+                else Assert.IsFalse(has, "第一 / 二章推进关名册不应出现自爆兵：" + lv.Code);
+            }
+
+            // ---- 防守关与挑战竞技场的出怪池 ----
+            MethodInfo pickDefend = typeof(LevelManager).GetMethod("RandomDefendKind", BindingFlags.Instance | BindingFlags.NonPublic);
+            Assert.IsNotNull(pickDefend, "应存在 RandomDefendKind");
+
+            _gm.StartLevel(LevelDatabase.IndexOf(0, 3));   // 1-4 第一章防守
+            yield return null;
+            for (int i = 0; i < 300; i++)
+                Assert.AreNotEqual(EnemyKind.Bomber, (EnemyKind)pickDefend.Invoke(_gm.Level, null), "第一章防守关不应刷出自爆兵");
+
+            _gm.StartLevel(LevelDatabase.IndexOf(1, 3));   // 2-4 第二章防守
+            yield return null;
+            for (int i = 0; i < 300; i++)
+                Assert.AreNotEqual(EnemyKind.Bomber, (EnemyKind)pickDefend.Invoke(_gm.Level, null), "第二章防守关不应刷出自爆兵");
+
+            _gm.StartLevel(LevelDatabase.IndexOf(2, 3));   // 3-4 第三章防守
+            yield return null;
+            bool defendBomber = false;
+            for (int i = 0; i < 300 && !defendBomber; i++)
+                if ((EnemyKind)pickDefend.Invoke(_gm.Level, null) == EnemyKind.Bomber) defendBomber = true;
+            Assert.IsTrue(defendBomber, "第三章防守关应会刷出自爆兵");
+
+            // 挑战模式（竞技场算第二章数据且不能开困难模式）不出现自爆兵
+            _gm.StartHighScore();
+            yield return null;
+            for (int i = 0; i < 300; i++)
+                Assert.AreNotEqual(EnemyKind.Bomber, (EnemyKind)pickDefend.Invoke(_gm.Level, null), "挑战模式不应刷出自爆兵");
+            Assert.IsFalse(Enemy.BomberAllowedNow, "挑战模式不允许自爆兵");
+
+            // ---- 首领召唤：2-7（第二章普通）不召唤，3-7（第三章普通）召唤 1 只 ----
+            _gm.StartLevel(LevelDatabase.IndexOf(1, 6));   // 2-7
+            yield return null;
+            Enemy boss2 = Enemy.Boss;
+            PlayerController p = PlayerController.Instance;
+            SetPrivateField(boss2, "_bossActionStep", 3);   // 下一招 = 召唤爪牙
+            SetPrivateField(boss2, "_bossAtkCd", 0f);
+            float t0 = Time.time;
+            while (!boss2.BossUsedSummon && Time.time - t0 < 3f) { p.Health.Heal(100f); yield return null; }
+            Assert.IsTrue(boss2.BossUsedSummon, "第二章首领应完成召唤");
+            int bombers2 = 0;
+            for (int i = 0; i < Enemy.All.Count; i++) if (Enemy.All[i] != null && Enemy.All[i].IsBomber) bombers2++;
+            Assert.AreEqual(0, bombers2, "第二章（普通模式）首领不应召唤自爆兵");
+
+            _gm.StartLevel(LevelDatabase.IndexOf(2, 6));   // 3-7 第三章
+            yield return null;
+            Enemy boss3 = Enemy.Boss;
+            p = PlayerController.Instance;
+            SetPrivateField(boss3, "_bossActionStep", 3);
+            SetPrivateField(boss3, "_bossAtkCd", 0f);
+            t0 = Time.time;
+            while (!boss3.BossUsedSummon && Time.time - t0 < 3f) { p.Health.Heal(100f); yield return null; }
+            Assert.IsTrue(boss3.BossUsedSummon, "第三章首领应完成召唤");
+            int bombers3 = 0;
+            for (int i = 0; i < Enemy.All.Count; i++) if (Enemy.All[i] != null && Enemy.All[i].IsBomber) bombers3++;
+            Assert.AreEqual(1, bombers3, "第三章首领召唤应混入 1 只自爆兵");
+
+            // ---- 困难模式：所有关卡（含第一章）都允许，首领也会召唤 ----
+            MetaProgress meta = _gm.Meta;
+            for (int i = 0; i < MetaProgress.LevelCount; i++) meta.MarkCleared(i);
+            Assert.IsTrue(meta.ToggleHardMode());
+            Assert.IsTrue(meta.HardModeActive);
+
+            _gm.StartLevel(LevelDatabase.IndexOf(0, 3));   // 1-4 困难
+            yield return null;
+            Assert.IsTrue(_gm.Level.HardMode, "应为困难模式");
+            bool hardBomber = false;
+            for (int i = 0; i < 300 && !hardBomber; i++)
+                if ((EnemyKind)pickDefend.Invoke(_gm.Level, null) == EnemyKind.Bomber) hardBomber = true;
+            Assert.IsTrue(hardBomber, "困难模式第一章节防守关也应刷出自爆兵");
+
+            _gm.StartLevel(LevelDatabase.IndexOf(0, 6));   // 1-7 困难首领
+            yield return null;
+            Enemy bossH = Enemy.Boss;
+            p = PlayerController.Instance;
+            SetPrivateField(bossH, "_bossActionStep", 3);
+            SetPrivateField(bossH, "_bossAtkCd", 0f);
+            t0 = Time.time;
+            while (!bossH.BossUsedSummon && Time.time - t0 < 3f) { p.Health.Heal(100f); yield return null; }
+            Assert.IsTrue(bossH.BossUsedSummon, "困难模式第一章首领应完成召唤");
+            int bombersH = 0;
+            for (int i = 0; i < Enemy.All.Count; i++) if (Enemy.All[i] != null && Enemy.All[i].IsBomber) bombersH++;
+            Assert.AreEqual(1, bombersH, "困难模式第一章首领召唤应混入 1 只自爆兵");
         }
     }
 }

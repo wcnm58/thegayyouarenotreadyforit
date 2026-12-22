@@ -652,6 +652,9 @@ namespace EmberCorridor
                 int idx = _zoneSpawnedCount + i;
                 // 困难模式多出来的敌人按名册循环抽取（保证类型仍来自本战区配置）
                 EnemyKind kind = idx < zone.roster.Count ? zone.roster[idx] : zone.roster[(idx * 7 + 3) % zone.roster.Count];
+                // 困难模式所有关卡都可能出现飞行自爆兵：第一 / 二章名册里没有时，按几率把非盾兵替换为自爆兵
+                if (HardMode && kind != EnemyKind.Bomber && kind != EnemyKind.Shield && Random.value < HardBomberReplaceChance)
+                    kind = EnemyKind.Bomber;
                 Enemy e = SpawnEnemyAtEdge(kind, baseX, leftX, lockX, ref groundSlot, ref shooterSlot);
                 if (e != null) { _zoneEnemies.Add(e); _spawnedTotal++; }
             }
@@ -682,6 +685,7 @@ namespace EmberCorridor
         private Enemy SpawnEnemyAtEdge(EnemyKind kind, float edgeX, float leftX, float rightX, ref int groundSlot, ref int shooterSlot)
         {
             if (kind == EnemyKind.Flyer) return SpawnFlyer(leftX, rightX, edgeX);
+            if (kind == EnemyKind.Bomber) return SpawnBomberAtEdge(leftX, rightX, edgeX);
             float spawnX = edgeX + groundSlot * 0.42f;
             groundSlot++;
             if (kind == EnemyKind.Shooter)
@@ -708,6 +712,23 @@ namespace EmberCorridor
             float rx = rightEdgeX + Random.Range(1.2f, 2.8f);
             float ry = Random.Range(5.4f, 8.6f);
             return Enemy.Spawn(EnemyKind.Flyer, new Vector2(rx, ry));
+        }
+
+        /// <summary>飞行自爆兵出生点：与飞行怪相同的空中入场（一半从屏幕上方，一半从右侧高处）。</summary>
+        private Enemy SpawnBomberAtEdge(float leftX, float rightX, float rightEdgeX)
+        {
+            Camera cam = Camera.main;
+            float topY = (cam != null ? cam.transform.position.y + cam.orthographicSize : 10f) + 1.0f;
+            if (Random.value < 0.5f)
+            {
+                float lo = leftX + 1.2f;
+                float hi = Mathf.Max(lo + 0.4f, rightX - 1.2f);
+                float x = Random.Range(lo, hi);
+                return Enemy.Spawn(EnemyKind.Bomber, new Vector2(x, topY + Random.Range(0.2f, 1.6f)));
+            }
+            float rx = rightEdgeX + Random.Range(1.2f, 2.8f);
+            float ry = Random.Range(5.2f, 8.2f);
+            return Enemy.Spawn(EnemyKind.Bomber, new Vector2(rx, ry));
         }
 
         /// <summary>
@@ -903,6 +924,12 @@ namespace EmberCorridor
         /// <summary>当前关卡是否允许出现飞行怪：第一章（阶段 0）先不加，第二章起才有。</summary>
         private bool AllowFlyer { get { return Def != null && Def.chapter >= 1; } }
 
+        /// <summary>当前关卡是否允许出现飞行自爆兵：简单模式仅第三章（chapter ≥ 2），困难模式所有关卡。</summary>
+        private bool AllowBomber { get { return HardMode || (Def != null && Def.chapter >= 2); } }
+
+        /// <summary>困难模式战区里，把非盾兵替换成飞行自爆兵的概率（第三章名册本身已含自爆兵）。</summary>
+        private const float HardBomberReplaceChance = 0.12f;
+
         private EnemyKind RandomSurvivalKind(int wave)
         {
             float r = Random.value;
@@ -955,9 +982,10 @@ namespace EmberCorridor
         private EnemyKind RandomDefendKind()
         {
             float r = Random.value;
-            if (r < 0.36f) return EnemyKind.Rusher;
-            if (r < 0.64f) return EnemyKind.Shooter;
-            if (AllowFlyer && r < 0.80f) return EnemyKind.Flyer;
+            if (r < 0.34f) return EnemyKind.Rusher;
+            if (r < 0.62f) return EnemyKind.Shooter;
+            if (AllowFlyer && r < 0.76f) return EnemyKind.Flyer;
+            if (AllowBomber && r < 0.86f) return EnemyKind.Bomber;
             return EnemyKind.Shield;
         }
 

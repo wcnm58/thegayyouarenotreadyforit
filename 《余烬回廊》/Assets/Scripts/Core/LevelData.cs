@@ -268,17 +268,24 @@ namespace EmberCorridor
                 {
                     double r = rng.NextDouble();
                     EnemyKind kind;
-                    if (ch >= 1)
+                    if (ch >= 2)
                     {
-                        // 第二章起：冲锋兵 / 射手 / 飞行怪 / 盾兵混编（飞行怪约 16%）
-                        double flyerCut = 0.84 + ch * 0.02;
+                        // 第三章：冲锋兵 / 射手 / 飞行怪 / 飞行自爆兵 / 盾兵混编（飞行怪约 16%、自爆兵约 10%）
+                        kind = r < 0.36 ? EnemyKind.Rusher
+                             : (r < 0.62 ? EnemyKind.Shooter
+                             : (r < 0.78 ? EnemyKind.Flyer
+                             : (r < 0.88 ? EnemyKind.Bomber : EnemyKind.Shield)));
+                    }
+                    else if (ch == 1)
+                    {
+                        // 第二章：冲锋兵 / 射手 / 飞行怪 / 盾兵混编（飞行怪约 18%；不出现飞行自爆兵）
                         kind = r < 0.40 ? EnemyKind.Rusher
                              : (r < 0.68 ? EnemyKind.Shooter
-                             : (r < flyerCut ? EnemyKind.Flyer : EnemyKind.Shield));
+                             : (r < 0.86 ? EnemyKind.Flyer : EnemyKind.Shield));
                     }
                     else
                     {
-                        // 第一章暂不出现飞行怪：只有冲锋兵 / 射手 / 盾兵
+                        // 第一章暂不出现飞行怪 / 自爆兵：只有冲锋兵 / 射手 / 盾兵
                         kind = r < 0.44 ? EnemyKind.Rusher
                              : (r < 0.78 ? EnemyKind.Shooter : EnemyKind.Shield);
                     }

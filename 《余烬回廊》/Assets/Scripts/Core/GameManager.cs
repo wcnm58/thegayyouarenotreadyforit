@@ -437,12 +437,24 @@ namespace EmberCorridor
             SpawnRuneStoneDrops();
             SpawnShardRewards();
 
-            // 天赋点：普通关 +1、首领关 +2（通关一周目 21 关共 24 点，约可点满一半天赋树）
+            // 天赋点获取规则：
+            // - 普通模式首领关：每次通关 +2（可重复获取）
+            // - 困难模式任意关卡：每次通关 +1（首领关 +2，可重复获取）
+            // - 普通模式普通关：仅首次通关 +1；重复通关同一普通关不再获得天赋点
+            // 一周目首次通关 21 关仍共 24 点（18 普通关 ×1 + 3 首领关 ×2，约可点满一半天赋树）
             LevelDef winDef = (CurrentLevelIndex >= 0 && CurrentLevelIndex < LevelDatabase.Levels.Length)
                 ? LevelDatabase.Levels[CurrentLevelIndex] : null;
-            int tp = winDef != null && winDef.IsBossStage ? MetaProgress.TalentPointsBossLevel : MetaProgress.TalentPointsNormalLevel;
-            Meta.talentPoints += tp;
-            RunTalentPoints += tp;
+            bool isBossStage = winDef != null && winDef.IsBossStage;
+            bool firstClear = !Meta.IsCleared(CurrentLevelIndex);
+            int tp = 0;
+            if (IsHardRun) tp = isBossStage ? MetaProgress.TalentPointsBossLevel : MetaProgress.TalentPointsNormalLevel;
+            else if (isBossStage) tp = MetaProgress.TalentPointsBossLevel;
+            else if (firstClear) tp = MetaProgress.TalentPointsNormalLevel;
+            if (tp > 0)
+            {
+                Meta.talentPoints += tp;
+                RunTalentPoints += tp;
+            }
 
             // 闯关模式：结算前把场上剩余掉落（含符石 / 碎片）自动收走，避免定格后被吞
             Pickup.CollectAll();
@@ -599,6 +611,7 @@ namespace EmberCorridor
                 case EnemyKind.Shield: return 25;
                 case EnemyKind.Shooter: return 15;
                 case EnemyKind.Flyer: return 18;
+                case EnemyKind.Bomber: return 12;
                 case EnemyKind.Boss: return 100;
                 default: return 10;
             }

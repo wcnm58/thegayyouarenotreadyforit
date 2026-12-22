@@ -248,6 +248,21 @@ namespace EmberCorridor
                         "攻击动作    开火时小幅上下飞（幅度约 " + N(Enemy.FlyerBobAmplitude) + " 格）",
                         "掉落    1 强化石"
                     }
+                },
+                new CodexEntry
+                {
+                    name = "飞行自爆兵",
+                    tag = "空中 · 自爆",
+                    summary = "血量极低、移速很快的小型飞行炸弹，会直扑玩家。接触到玩家后停在原地进入引信延迟（闪烁变红并膨胀），延迟结束后自爆，对范围内的玩家与附近怪物都造成伤害。引信期间离开爆炸范围即可躲避，也可以在半路直接击落。仅出现在简单模式第三章与困难模式所有关卡。",
+                    stats = new[]
+                    {
+                        "生命    " + N(Enemy.BomberBaseHp) + "（极低）",
+                        "飞行速度    " + N(Enemy.BomberSpeed) + "（同种 ±10% 波动；快于冲锋兵）",
+                        "自爆伤害    " + N(Enemy.BomberBlastDamage) + " · 范围半径 " + N(Enemy.BomberBlastRadius) + " 格（玩家与附近怪物都受伤）",
+                        "引信延迟    " + N(Enemy.BomberFuseTime) + " 秒（接触后停在玩家位置，期间可跑出爆炸范围躲避）",
+                        "出现关卡    简单模式第三章 / 困难模式所有关卡",
+                        "掉落    1 强化石"
+                    }
                 }
             };
         }

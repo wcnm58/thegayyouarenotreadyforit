@@ -1421,7 +1421,7 @@ namespace EmberCorridor
                 return;
             }
             Label(new Rect(0f, 6f, vw, 44f), "天 赋 树", 32, ColGold, TextAnchor.MiddleCenter);
-            Label(new Rect(0f, 50f, vw, 24f), "通关关卡获得天赋点（普通关 +1 · 首领关 +2）· 可提升武器栏位、最大血量与掉落数量", 12, ColDim, TextAnchor.MiddleCenter);
+            Label(new Rect(0f, 50f, vw, 24f), "通关获得天赋点：首领关每次 +2 · 困难模式任意关卡每次 +1（首领 +2）· 普通关仅首次 +1 · 可提升武器栏位、最大血量与掉落数量", 12, ColDim, TextAnchor.MiddleCenter);
             Label(new Rect(vw - 240f, 24f, 210f, 34f), "天赋点  " + meta.talentPoints, 18, ColGreen, TextAnchor.MiddleRight);
 
             TalentId[] ids = { TalentId.Loadout, TalentId.MaxHp, TalentId.DropRate };
@@ -1482,7 +1482,7 @@ namespace EmberCorridor
             }
 
             Label(new Rect(0f, 600f, vw, 22f),
-                "通关一周目 21 关共获得 24 天赋点（普通关 +1 · 首领关 +2）；整棵天赋树共需 " + MetaProgress.TalentTreeTotalCost + " 点，约可点满一半。",
+                "一周目 21 关首次通关共 24 天赋点（普通关 +1 · 首领关 +2）；之后只有首领关与困难模式关卡可重复获得（普通关重复通关不再给点）。整棵天赋树共需 " + MetaProgress.TalentTreeTotalCost + " 点，约可点满一半。",
                 13, ColDim, TextAnchor.MiddleCenter);
             Label(new Rect(0f, 628f, vw, 22f),
                 meta.HardModeUnlocked
@@ -2458,9 +2458,12 @@ namespace EmberCorridor
             if (!isChallenge)
             {
                 Label(new Rect(px, py + 134f, pw, 28f), "本局带回强化石   " + gm.RunMaterials, 20, ColGold, TextAnchor.MiddleCenter);
+                string talentPart = gm.RunTalentPoints > 0
+                    ? "  ·  天赋点 +" + gm.RunTalentPoints
+                    : (gm.LastResultWon ? "  ·  天赋点 +0（普通关重复通关不再获得）" : "  ·  天赋点 +0");
                 Label(new Rect(px, py + 164f, pw, 22f),
                     "击杀 " + gm.RunKills + "  ·  用时 " + gm.RunTime.ToString("0.0") + " 秒  ·  武器碎片 +" + gm.RunWeaponShards
-                    + "  ·  法术碎片 +" + gm.RunSpellShards + "  ·  天赋点 +" + gm.RunTalentPoints,
+                    + "  ·  法术碎片 +" + gm.RunSpellShards + talentPart,
                     13, ColDim, TextAnchor.MiddleCenter);
 
                 if (gm.LastResultWon)

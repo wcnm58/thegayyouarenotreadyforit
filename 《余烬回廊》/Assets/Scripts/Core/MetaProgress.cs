@@ -43,7 +43,10 @@ namespace EmberCorridor
         public static readonly int[] TalentDropCosts = { 6, 8 };
         /// <summary>整棵天赋树升满所需的总天赋点（48）；通关一周目 21 关共获得 24 点，正好约一半。</summary>
         public const int TalentTreeTotalCost = 48;
-        /// <summary>通关一周目可获得的天赋点：普通关 +1、首领关 +2（18 + 6 = 24 点）。</summary>
+        /// <summary>
+        /// 通关天赋点：普通关 +1、首领关 +2（一周目首次通关 18 + 6 = 24 点）。
+        /// 重复通关规则：仅普通模式首领关与困难模式任意关卡可重复获得；普通模式普通关仅首次通关给点。
+        /// </summary>
         public const int TalentPointsNormalLevel = 1;
         public const int TalentPointsBossLevel = 2;
 

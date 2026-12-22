@@ -3,14 +3,15 @@ using UnityEngine;
 
 namespace EmberCorridor
 {
-    /// <summary>敌人种类：冲锋兵（近身）、射手（远程）、盾兵（正面减伤）、Boss（守门巨像）。</summary>
+    /// <summary>敌人种类：冲锋兵（近身）、射手（远程）、盾兵（正面减伤）、Boss（守门巨像）、飞行怪（空中远程）、飞行自爆兵（追踪自爆，仅第三章 / 困难模式）。</summary>
     public enum EnemyKind
     {
         Rusher,
         Shooter,
         Shield,
         Boss,
-        Flyer
+        Flyer,
+        Bomber
     }
 
     /// <summary>伤害来源。盾兵只对 Gun（玩家枪械）有正面减伤；法术无视盾牌。</summary>
@@ -107,6 +108,12 @@ namespace EmberCorridor
         public const float FlyerBobAmplitude = 0.55f;     // 攻击时上下飞行幅度
         public const float FlyerBobSpeed = 9f;            // 上下飞行角速度
         public const float FlyerBobWindow = 0.75f;        // 开火前后进入上下飞的时长
+        // ---- 飞行自爆兵（简单模式第三章 / 困难模式所有关卡）----
+        public const float BomberBaseHp = 14f;           // 血量极低（基础一枪多即可打掉）
+        public const float BomberSpeed = 4.8f;           // 移速快（快于冲锋兵 3.2）
+        public const float BomberFuseTime = 0.8f;        // 贴上玩家后停留的引信延迟（秒），期间可躲开
+        public const float BomberBlastRadius = 2.4f;     // 自爆范围半径（格）
+        public const float BomberBlastDamage = 26f;      // 自爆伤害（玩家与附近怪物都受此伤害，吃关卡倍率）
         public const float SpeedVarianceMin = 0.90f;      // 同种怪移速波动下限（×0.90）
         public const float SpeedVarianceMax = 1.10f;      // 同种怪移速波动上限（×1.10）
         public const float FirstAttackMinMul = 0.75f;     // 首次出手时间 = 攻击间隔 × [0.75, 1.25]
@@ -154,6 +161,7 @@ namespace EmberCorridor
         private static readonly Color ShooterColor = new Color(0.54f, 0.44f, 0.66f, 1f);
         private static readonly Color ShieldColor = new Color(0.37f, 0.48f, 0.54f, 1f);
         private static readonly Color FlyerColor = new Color(0.38f, 0.58f, 0.70f, 1f);
+        private static readonly Color BomberColor = new Color(0.86f, 0.42f, 0.16f, 1f);
         private static readonly Color BossColor = new Color(0.54f, 0.35f, 0.23f, 1f);
 
         public EnemyKind Kind { get; private set; }
@@ -221,6 +229,25 @@ namespace EmberCorridor
         public bool IsFlyer { get { return Kind == EnemyKind.Flyer; } }
         /// <summary>飞行怪是否正在攻击动作中（小幅上下飞）。</summary>
         public bool IsFlyerBobbing { get { return Kind == EnemyKind.Flyer && _flyerBobbing; } }
+        public bool IsBomber { get { return Kind == EnemyKind.Bomber; } }
+        /// <summary>飞行自爆兵是否已接触到玩家并停在原地进入引信倒计时。</summary>
+        public bool IsBomberAttached { get { return Kind == EnemyKind.Bomber && _bomberAttached; } }
+        /// <summary>自爆兵引信剩余时间（未贴附时为 0）。</summary>
+        public float BomberFuseRemaining { get { return Kind == EnemyKind.Bomber && _bomberAttached ? Mathf.Max(0f, _bomberFuse) : 0f; } }
+        /// <summary>自爆兵是否已引爆。</summary>
+        public bool BomberExploded { get { return _bomberExploded; } }
+
+        /// <summary>当前关卡是否允许出现飞行自爆兵：简单模式仅第三章（chapter ≥ 2），困难模式所有关卡。</summary>
+        public static bool BomberAllowedNow
+        {
+            get
+            {
+                LevelManager lm = LevelManager.Instance;
+                if (lm == null) return false;
+                if (lm.HardMode) return true;
+                return lm.Def != null && lm.Def.chapter >= 2;
+            }
+        }
         /// <summary>实际移速（已含同种怪移速波动）。</summary>
         public float MoveSpeed { get { return _speed; } }
         /// <summary>本次生成时的移速波动倍率（0.90 ~ 1.10）。</summary>
@@ -247,6 +274,7 @@ namespace EmberCorridor
                     case EnemyKind.Shield: return Height * 0.5f + 0.02f;    // 盔徽
                     case EnemyKind.Shooter: return 0.57f;                   // 法杖法球
                     case EnemyKind.Flyer: return Height * 0.5f + 0.16f;     // 双翼
+                    case EnemyKind.Bomber: return Height * 0.5f + 0.08f;    // 尾翼 / 核心
                     case EnemyKind.Boss: return Height * 0.5f + 0.52f;      // 王冠
                     default: return Height * 0.5f;
                 }
@@ -319,6 +347,11 @@ namespace EmberCorridor
         private float _flyerBobTimer;     // 攻击动作（上下飞）剩余时间
         private float _bobPhase;          // 飞行怪上下飞相位（每只不同）
         private bool _flyerBobbing;       // 当前是否处于攻击上下飞状态
+
+        // ---- 飞行自爆兵 ----
+        private bool _bomberAttached;     // 已接触到玩家并停在原地，进入引信倒计时
+        private float _bomberFuse;        // 引信剩余时间（秒）
+        private bool _bomberExploded;     // 已引爆（供测试 / 表现读取）
         private float _jumpTimer;
         private float _stunTimer;
         private int _facing = -1;
@@ -407,6 +440,8 @@ namespace EmberCorridor
                     hp = BossBaseHp; speed = BossSpeed; w = 2.60f; h = 2.80f; touch = BossBaseTouchDamage; drop = 12; color = BossColor; break;
                 case EnemyKind.Flyer:
                     hp = FlyerBaseHp; speed = FlyerSpeed; w = 0.86f; h = 0.72f; touch = ShooterBulletDamage; drop = 1; color = FlyerColor; break;
+                case EnemyKind.Bomber:
+                    hp = BomberBaseHp; speed = BomberSpeed; w = 0.62f; h = 0.58f; touch = BomberBlastDamage; drop = 1; color = BomberColor; break;
                 default:
                     hp = RusherBaseHp; speed = RusherSpeed; w = 0.82f; h = 1.00f; touch = RusherTouchDamage; drop = 1; color = RusherColor; break;
             }
@@ -437,8 +472,8 @@ namespace EmberCorridor
             }
 
             // 出生点收进平台 / 地面内侧：刷在边缘附近的敌人会被移进来，身体完整站在平台上并留有余量，不会一出生就掉下去
-            // 飞行怪从空中刷出，不参与地面收拢
-            if (kind != EnemyKind.Flyer) ClampSpawnInsideSurface(ref feetPos, w);
+            // 飞行怪 / 飞行自爆兵从空中刷出，不参与地面收拢
+            if (kind != EnemyKind.Flyer && kind != EnemyKind.Bomber) ClampSpawnInsideSurface(ref feetPos, w);
 
             Vector2 center = new Vector2(feetPos.x, feetPos.y + h * 0.5f + 0.03f);
 
@@ -516,6 +551,8 @@ namespace EmberCorridor
                 rb.gravityScale = 0f;
                 e._bobPhase = Random.Range(0f, Mathf.PI * 2f);
             }
+            // 飞行自爆兵：同样不受重力，直接飞向玩家
+            if (kind == EnemyKind.Bomber) rb.gravityScale = 0f;
 
             if (kind == EnemyKind.Shield) e.CreateShieldVisual();
             if (kind == EnemyKind.Boss)
@@ -546,13 +583,14 @@ namespace EmberCorridor
         /// </summary>
         private void CreateLayeredVisuals(EnemyKind kind, float w, float h)
         {
-            if (kind != EnemyKind.Flyer)
+            if (kind != EnemyKind.Flyer && kind != EnemyKind.Bomber)
                 SpriteFactory.CreateVisual(transform, "Shadow", new Vector3(0f, -h * 0.5f - 0.04f, 0f),
                     w * 1.02f, 0.14f, new Color(0f, 0f, 0f, 0.35f), 1);
 
             Color eyeCol = kind == EnemyKind.Boss ? new Color(1f, 0.62f, 0.26f, 1f)
                          : kind == EnemyKind.Shooter ? new Color(0.86f, 0.76f, 1f, 1f)
                          : kind == EnemyKind.Flyer ? new Color(0.70f, 0.95f, 1f, 1f)
+                         : kind == EnemyKind.Bomber ? new Color(1f, 0.90f, 0.55f, 1f)
                          : kind == EnemyKind.Shield ? new Color(0.72f, 0.90f, 1f, 1f)
                          : new Color(1f, 0.86f, 0.58f, 1f);
 
@@ -593,6 +631,15 @@ namespace EmberCorridor
                     SpriteFactory.CreateVisual(transform, "WingR", new Vector3(w * 0.5f + 0.16f, 0.04f, 0f), 0.38f, 0.30f, wing, 2);
                     SpriteFactory.CreateVisual(transform, "Core", new Vector3(0f, -h * 0.12f, 0f), w * 0.30f, 0.10f,
                         new Color(0.62f, 0.90f, 1f, 0.85f), 4);
+                    break;
+
+                case EnemyKind.Bomber:
+                    // 小巧的橙色炸弹体：两侧小尾翼 + 中央发亮的炸弹核心
+                    Color fin = new Color(0.96f, 0.62f, 0.26f, 0.92f);
+                    SpriteFactory.CreateVisual(transform, "WingL", new Vector3(-w * 0.5f - 0.10f, 0.05f, 0f), 0.26f, 0.18f, fin, 2);
+                    SpriteFactory.CreateVisual(transform, "WingR", new Vector3(w * 0.5f + 0.10f, 0.05f, 0f), 0.26f, 0.18f, fin, 2);
+                    SpriteFactory.CreateVisual(transform, "Core", new Vector3(0f, -h * 0.08f, 0f), w * 0.40f, w * 0.40f,
+                        new Color(1f, 0.84f, 0.42f, 0.95f), 4);
                     break;
 
                 case EnemyKind.Boss:
@@ -682,7 +729,7 @@ namespace EmberCorridor
             }
 
             // 飞行怪在空中自由飞行：忽略所有地形碰撞（不会撞到平台边缘被卡住），但仍能被子弹 / 范围伤害命中
-            if (Kind == EnemyKind.Flyer)
+            if (Kind == EnemyKind.Flyer || Kind == EnemyKind.Bomber)
             {
                 List<GroundMarker> grounds = GroundMarker.All;
                 for (int i = 0; i < grounds.Count; i++)
@@ -1070,8 +1117,11 @@ namespace EmberCorridor
                     kind = (i % 3 == 1) ? EnemyKind.Shooter : ((i % 3 == 2) ? EnemyKind.Flyer : EnemyKind.Rusher);
                 else
                     kind = (i % 2 == 1) ? EnemyKind.Shooter : EnemyKind.Rusher;   // 第一章不召唤飞行怪
-                // 飞行怪从首领上方高处出现
-                float spawnY = kind == EnemyKind.Flyer ? 6.2f + (i % 2) * 0.8f : feetY;
+                // 飞行自爆兵：简单模式仅第三章、困难模式所有关卡，每波召唤混入 1 只
+                if (BomberAllowedNow && i == count - 1) kind = EnemyKind.Bomber;
+                // 飞行怪 / 自爆兵从首领上方高处出现
+                float spawnY = kind == EnemyKind.Flyer ? 6.2f + (i % 2) * 0.8f
+                             : (kind == EnemyKind.Bomber ? 5.8f + (i % 2) * 0.7f : feetY);
                 Enemy minion = Spawn(kind, new Vector2(Center.x + ox, spawnY));
                 if (minion != null) minion._materialDrop = 0;
             }
@@ -1104,6 +1154,14 @@ namespace EmberCorridor
             bool hasPlayer = player != null && !(player.Health != null && player.Health.IsDead);
 
             Vector2 v = _rb.GetVelocity();
+
+            // 飞行自爆兵：独立 AI（追踪玩家 → 接触后停在原地引信倒计时 → 自爆），不走近战 / 远程逻辑
+            if (Kind == EnemyKind.Bomber)
+            {
+                UpdateBomber(dt, v, player, hasPlayer);
+                UpdateVisual();
+                return;
+            }
 
             // 被击飞 / 击退期间不做 AI 控制，保留惯性自然落地
             if (_stunTimer > 0f)
@@ -1242,6 +1300,18 @@ namespace EmberCorridor
 
             float grow = 1f + 0.14f * windupProgress;
 
+            // 飞行自爆兵引信：贴身后快速闪烁变红并膨胀，提示即将爆炸（此时离开爆炸范围即可躲避）
+            if (Kind == EnemyKind.Bomber && _bomberAttached && _freezeTimer <= 0f)
+            {
+                float fuseProg = BomberFuseTime > 0f ? Mathf.Clamp01(1f - _bomberFuse / BomberFuseTime) : 1f;
+                float fusePulse = 0.5f + 0.5f * Mathf.Sin(Time.time * 42f);
+                Color fuseWarn = new Color(1f, 0.52f, 0.24f, 1f);
+                c = Color.Lerp(_sr.color, fuseWarn, Mathf.Clamp01(0.35f + 0.45f * fuseProg + 0.20f * fusePulse));
+                if (_flashTimer > 0f) c = Color.white;
+                _sr.color = c;
+                grow = Mathf.Max(grow, 1f + 0.30f * fuseProg + 0.06f * fusePulse);
+            }
+
             // 追踪激光：追踪阶段身体泛紫并逐渐变亮；锁定后转为红紫快速脉动
             if (IsBoss && _bossState == BossState.AimLaser && _freezeTimer <= 0f)
             {
@@ -1286,7 +1356,7 @@ namespace EmberCorridor
         // ------------------------------------------------------------------
         private void UpdateMeleeAttack(float dt, PlayerController player)
         {
-            if (Kind == EnemyKind.Shooter || Kind == EnemyKind.Flyer) return;   // 远程敌人：没有近战 / 接触伤害
+            if (Kind == EnemyKind.Shooter || Kind == EnemyKind.Flyer || Kind == EnemyKind.Bomber) return;   // 远程 / 自爆敌人：没有近战 / 接触伤害
 
             if (player == null || player.Health == null || player.Health.IsDead
                 || _freezeTimer > 0f || _stunTimer > 0f)
@@ -1883,6 +1953,99 @@ namespace EmberCorridor
             dirVec.Normalize();
             Vector2 origin = Center + dirVec * 0.45f;
             Projectile.LaunchEnemy(origin, dirVec, _bulletSpeed, _bulletDamage * OutDamageMul);
+        }
+
+        // ------------------------------------------------------------------
+        // 飞行自爆兵：高速追踪玩家 → 接触到玩家后停在原地（贴在玩家位置）→ 短暂引信延迟 → 自爆
+        // 自爆对范围内的玩家与怪物都造成伤害；引信期间玩家跑出爆炸范围即可躲避
+        // ------------------------------------------------------------------
+        private void UpdateBomber(float dt, Vector2 v, PlayerController player, bool hasPlayer)
+        {
+            // 已贴附：停在原地不动，引信倒计时结束后自爆（冰冻 / 眩晕也不打断引信）
+            if (_bomberAttached)
+            {
+                _rb.SetVelocity(Vector2.zero);
+                _bomberFuse -= dt;
+                if (_bomberFuse <= 0f) DetonateBomber();
+                return;
+            }
+
+            // 被击退 / 眩晕期间保留惯性（不追踪），与步行敌人一致
+            if (_stunTimer > 0f) return;
+
+            // 被冰冻或玩家不在场：停在原地（空中悬停）
+            if (_freezeTimer > 0f || !hasPlayer || player == null)
+            {
+                _rb.SetVelocity(Vector2.zero);
+                return;
+            }
+
+            Vector2 toPlayer = (Vector2)player.transform.position - Center;
+            _facing = toPlayer.x >= 0f ? 1 : -1;
+
+            float dist = toPlayer.magnitude;
+            float speed = _speed * SpeedMul;
+            v = dist > 0.0001f ? toPlayer / dist * speed : Vector2.zero;
+            _rb.SetVelocity(v);
+
+            // 接触到玩家（身体矩形重叠）：停在玩家位置，进入引信倒计时
+            if (InBomberContact(player))
+            {
+                _bomberAttached = true;
+                _bomberFuse = BomberFuseTime;
+                _rb.SetVelocity(Vector2.zero);
+                FloatingText.Spawn(Center + Vector2.up * (Height * 0.5f + 0.45f), "自爆倒计时！",
+                    new Color(1f, 0.58f, 0.30f, 1f), 0.8f);
+            }
+        }
+
+        private bool InBomberContact(PlayerController player)
+        {
+            if (player == null) return false;
+            Vector2 d = (Vector2)player.transform.position - Center;
+            float hw = PlayerController.Width * 0.5f + Width * 0.5f;
+            float hh = PlayerController.Height * 0.5f + Height * 0.5f;
+            return Mathf.Abs(d.x) < hw && Mathf.Abs(d.y) < hh;
+        }
+
+        /// <summary>自爆：对爆炸半径内的玩家与怪物造成伤害（矩形到圆心的最近距离判定），随后自身死亡。</summary>
+        private void DetonateBomber()
+        {
+            if (_bomberExploded) return;
+            _bomberExploded = true;
+            Vector2 c = Center;
+            float radius = BomberBlastRadius;
+            float dmg = _touchDamage;   // 出生时已乘关卡伤害倍率 / 困难倍率
+
+            FlashEffect.Spawn(c, radius * 2f, new Color(1f, 0.58f, 0.26f, 0.85f), 0.28f);
+            FloatingText.Spawn(c + Vector2.up * (Height * 0.5f + 0.55f), "自爆！", new Color(1f, 0.62f, 0.32f, 1f), 0.9f);
+            CameraFollow.Shake(0.35f, 0.2f);
+
+            // 玩家：只有仍在爆炸范围内才受伤（引信期间离开范围即可躲避）
+            PlayerController p = PlayerController.Instance;
+            if (p != null && p.Health != null && !p.Health.IsDead)
+            {
+                Vector2 pc = p.transform.position;
+                float dx = Mathf.Max(0f, Mathf.Abs(pc.x - c.x) - PlayerController.Width * 0.5f);
+                float dy = Mathf.Max(0f, Mathf.Abs(pc.y - c.y) - PlayerController.Height * 0.5f);
+                if (dx * dx + dy * dy <= radius * radius)
+                    p.Health.TakeDamage(dmg * OutDamageMul, 0.6f);
+            }
+
+            // 附近怪物（含首领 / 分身 / 其它自爆兵）：同样受到自爆伤害
+            for (int i = Enemy.All.Count - 1; i >= 0; i--)
+            {
+                Enemy e = Enemy.All[i];
+                if (e == null || e == this || e._dead || !e.IsAlive) continue;
+                float dx = Mathf.Max(0f, Mathf.Abs(e.Center.x - c.x) - e.Width * 0.5f);
+                float dy = Mathf.Max(0f, Mathf.Abs(e.Center.y - c.y) - e.Height * 0.5f);
+                if (dx * dx + dy * dy <= radius * radius)
+                    e.TakeDamage(dmg, DamageSource.Other, 0f);
+            }
+
+            // 自身引爆死亡：走正常死亡流程（通知击杀 / 清理 / 计分）
+            if (_health != null && !_health.IsDead) _health.Kill();
+            else HandleDied();
         }
 
         // ------------------------------------------------------------------
