@@ -382,42 +382,117 @@ namespace EmberCorridor.Tests
         }
 
         // ==================================================================
-        // 2. 纯逻辑：武器装填规则
+        // 2. 纯逻辑：武器装填规则——装填时长按已用子弹数缩放（剩余越多越短）；装填中可用剩余子弹开火
         // ==================================================================
         [Test]
-        public void WeaponRuntime_Reload_And_EmptyReloadFaster()
+        public void WeaponRuntime_Reload_ScalesWithUsedBullets_AndFireDuringReload()
         {
             WeaponDef def = new WeaponDef
             {
                 id = "t", displayName = "测试", kind = ProjectileKind.Bullet,
-                damage = 10f, fireInterval = 0.2f, magSize = 3,
-                reloadTime = 1.0f, reloadEmptyTime = 0.6f, reloadDelay = 0.4f,
+                damage = 10f, fireInterval = 0.1f, magSize = 4,
+                reloadTime = 2.0f, reloadDelay = 0.3f,
                 projectileSpeed = 10f, lifetime = 1f, projectileRadius = 0.1f
             };
+            // 装填时长公式：整匣 2.0 秒 × 已用 / 4 → 用 1/2/3/4 发分别为 0.5 / 1.0 / 1.5 / 2.0 秒（严格递增）
+            for (int used = 1; used <= 4; used++)
+            {
+                Assert.AreEqual(2.0f * used / 4f, WeaponRuntime.ReloadDuration(def, 4, used), 0.0001f, "已用 " + used + " 发对应装填时长");
+                if (used > 1) Assert.Greater(WeaponRuntime.ReloadDuration(def, 4, used), WeaponRuntime.ReloadDuration(def, 4, used - 1), "已用越多装填越久（剩余越少越久）");
+            }
+            Assert.AreEqual(2.0f, WeaponRuntime.ReloadDuration(def, 4, 4), 0.0001f, "打空补满整匣 = 整匣装填时间");
+            Assert.AreEqual(2.0f * 0.5f * 0.85f, WeaponRuntime.ReloadDuration(def, 4, 2, 0.85f), 0.0001f, "装填倍率（贯通 4 件 0.85）照常生效");
+
             WeaponRuntime w = new WeaponRuntime(def);
             Assert.IsTrue(w.CanFire);
             Assert.IsTrue(w.TryFire());
             Assert.IsFalse(w.TryFire(), "冷却中不能连发");
-            Assert.AreEqual(2, w.Ammo);
-
-            // 未打空：停火 0.4 秒后自动装填，耗时 1.0 秒（多跑 0.1 秒避开浮点边界）
-            for (int i = 0; i < 25; i++) w.Tick(0.02f);
-            Assert.IsTrue(w.IsReloading);
-            Assert.AreEqual(1.0f, w.ReloadTotal, 0.001f);
-            for (int i = 0; i < 60; i++) w.Tick(0.02f);
             Assert.AreEqual(3, w.Ammo);
+
+            // 用掉 1 发：停火 0.3 秒后自动装填，时长 = 2.0 × 1/4 = 0.5 秒
+            for (int i = 0; i < 20; i++) w.Tick(0.02f);   // 0.4s：超过冷却 0.1 与停火延迟 0.3
+            Assert.IsTrue(w.IsReloading);
+            Assert.AreEqual(1, w.ReloadBullets, "只补 1 发");
+            Assert.AreEqual(0.5f, w.ReloadTotal, 0.001f, "已用 1 发 → 装填时长 0.5 秒");
+            for (int i = 0; i < 30; i++) w.Tick(0.02f);   // 0.6s > 0.5s
+            Assert.AreEqual(4, w.Ammo, "装填完成补满");
             Assert.IsFalse(w.IsReloading);
 
-            // 打空：立刻进入空仓装填，时间更短（0.6 秒）
+            // 用掉 2 发：装填时长 = 2.0 × 2/4 = 1.0 秒（比只补 1 发更久）
             w.Refill();
             Assert.IsTrue(w.TryFire());
-            for (int i = 0; i < 11; i++) w.Tick(0.02f);   // 0.22s > 0.2s 冷却（避开浮点边界）
+            for (int i = 0; i < 6; i++) w.Tick(0.02f);    // 0.12s：冷却结束，停火延迟未到
+            Assert.IsFalse(w.IsReloading, "停火延迟未到不自动装填");
             Assert.IsTrue(w.TryFire());
-            for (int i = 0; i < 11; i++) w.Tick(0.02f);
+            Assert.AreEqual(2, w.Ammo);
+            for (int i = 0; i < 20; i++) w.Tick(0.02f);   // 0.4s
+            Assert.IsTrue(w.IsReloading);
+            Assert.AreEqual(2, w.ReloadBullets);
+            Assert.AreEqual(1.0f, w.ReloadTotal, 0.001f, "已用 2 发 → 装填时长 1.0 秒");
+            for (int i = 0; i < 60; i++) w.Tick(0.02f);   // 1.2s
+            Assert.AreEqual(4, w.Ammo);
+
+            // 打空：立刻进入整匣装填（不等停火延迟），时长 = 2.0 秒（最长），空仓装填中不能开火
+            w.Refill();
+            Assert.IsTrue(w.TryFire());
+            for (int i = 0; i < 6; i++) w.Tick(0.02f);
+            Assert.IsTrue(w.TryFire());
+            for (int i = 0; i < 6; i++) w.Tick(0.02f);
+            Assert.IsTrue(w.TryFire());
+            for (int i = 0; i < 6; i++) w.Tick(0.02f);
             Assert.IsTrue(w.TryFire());
             Assert.AreEqual(0, w.Ammo);
+            Assert.IsTrue(w.IsReloading, "打空立刻进入装填");
+            Assert.AreEqual(4, w.ReloadBullets);
+            Assert.AreEqual(2.0f, w.ReloadTotal, 0.001f, "打空补满 = 整匣装填时间 2.0 秒");
+            Assert.IsFalse(w.CanFire, "空仓装填中没有子弹，不能开火");
+            Assert.IsFalse(w.TryFire());
+            Assert.IsFalse(w.CanFireWhileReloading);
+
+            // 装填中还有剩余子弹：可以开火（取消本次装填并消耗 1 发），之后按新的已用数重新装填
+            w.Refill();
+            Assert.IsTrue(w.TryFire());                    // 已用 1
+            for (int i = 0; i < 6; i++) w.Tick(0.02f);
+            w.ForceReload();                               // 手动装填：时长 2.0 × 1/4 = 0.5 秒
             Assert.IsTrue(w.IsReloading);
-            Assert.AreEqual(0.6f, w.ReloadTotal, 0.001f);
+            Assert.AreEqual(0.5f, w.ReloadTotal, 0.001f);
+            Assert.IsTrue(w.CanFireWhileReloading, "有剩余子弹时处于可开火装填状态");
+            Assert.IsTrue(w.CanFire, "装填中仍有剩余子弹 → 可以开火");
+            Assert.IsTrue(w.TryFire(), "装填中开火成功");
+            Assert.AreEqual(2, w.Ammo, "消耗 1 发剩余子弹");
+            Assert.IsFalse(w.IsReloading, "开火会取消本次装填");
+            Assert.AreEqual(0f, w.ReloadTotal, 0.001f, "取消后装填进度清零");
+            for (int i = 0; i < 20; i++) w.Tick(0.02f);   // 停火 0.4s → 重新装填（已用 2 发）
+            Assert.IsTrue(w.IsReloading, "停火后重新开始装填");
+            Assert.AreEqual(2, w.ReloadBullets, "重新装填按当前已用子弹数（2 发）");
+            Assert.AreEqual(1.0f, w.ReloadTotal, 0.001f, "重新装填时长 = 2.0 × 2/4 = 1.0 秒");
+
+            // 装填中打出最后一发：取消装填并立刻转入整匣装填（4 发 / 2.0 秒）
+            w.Refill();
+            Assert.IsTrue(w.TryFire());                    // 3
+            for (int i = 0; i < 6; i++) w.Tick(0.02f);
+            Assert.IsTrue(w.TryFire());                    // 2
+            for (int i = 0; i < 6; i++) w.Tick(0.02f);
+            w.ForceReload();                               // 已用 2 → 1.0 秒
+            Assert.IsTrue(w.IsReloading);
+            Assert.IsTrue(w.TryFire(), "装填中开火（剩 2 → 1）");
+            Assert.AreEqual(1, w.Ammo);
+            Assert.IsFalse(w.IsReloading);
+            for (int i = 0; i < 6; i++) w.Tick(0.02f);
+            w.ForceReload();                               // 已用 3 → 1.5 秒
+            Assert.AreEqual(1.5f, w.ReloadTotal, 0.001f);
+            Assert.IsTrue(w.TryFire(), "装填中打出最后一发");
+            Assert.AreEqual(0, w.Ammo);
+            Assert.IsTrue(w.IsReloading, "打空后立刻进入整匣装填");
+            Assert.AreEqual(4, w.ReloadBullets);
+            Assert.AreEqual(2.0f, w.ReloadTotal, 0.001f, "最后一发打出后按整匣 2.0 秒装填");
+
+            // 装填倍率：贯通 4 件 0.85 → 用 1 发装填 0.5 × 0.85 = 0.425 秒
+            WeaponRuntime wm = new WeaponRuntime(def, 0, 0.85f, 1f);
+            Assert.IsTrue(wm.TryFire());
+            for (int i = 0; i < 6; i++) wm.Tick(0.02f);
+            wm.ForceReload();
+            Assert.AreEqual(0.425f, wm.ReloadTotal, 0.001f, "装填时长吃贯通 4 件 0.85 倍率");
         }
 
         // ==================================================================
@@ -3723,8 +3798,8 @@ namespace EmberCorridor.Tests
             Assert.AreEqual(ProjectileKind.Firework, fw.kind);
             Assert.AreEqual(cannon.fireInterval, fw.fireInterval, 0.0001f, "CD（射击间隔）与火炮相同 0.85 秒");
             Assert.AreEqual(cannon.magSize, fw.magSize, "弹匣与火炮相同 2 发");
-            Assert.AreEqual(cannon.reloadTime, fw.reloadTime, 0.0001f, "装填节奏与火炮相同");
-            Assert.AreEqual(cannon.reloadEmptyTime, fw.reloadEmptyTime, 0.0001f);
+            Assert.AreEqual(cannon.reloadTime, fw.reloadTime, 0.0001f, "整匣装填时间与火炮相同");
+            Assert.AreEqual(cannon.reloadDelay, fw.reloadDelay, 0.0001f, "停火自动装填延迟与火炮相同");
             Assert.AreEqual(0f, fw.spreadDeg, 0.0001f, "直线攻击：无散布");
             Assert.Greater(fw.splashRadius, 0f, "终点爆炸应有范围伤害半径");
             Assert.Greater(fw.damage, 0f);
@@ -4225,7 +4300,7 @@ namespace EmberCorridor.Tests
 
         private static float SustainedDps(WeaponDef w, float perHit)
         {
-            float cycle = (w.magSize - 1) * w.fireInterval + w.reloadEmptyTime;
+            float cycle = (w.magSize - 1) * w.fireInterval + w.reloadTime;   // 打空后补满整匣 = 整匣装填时间
             return w.magSize * perHit / cycle;
         }
 
@@ -5939,6 +6014,70 @@ namespace EmberCorridor.Tests
             {
                 Assert.AreEqual((SpellId)i, SpellDatabase.Spells[i].id, "第 " + i + " 个法术的枚举值必须保持稳定");
             }
+        }
+
+        // ==================================================================
+        // 95. 真实武器数据下的装填规则：已用子弹数不同 → 装填时长不同（剩余越多越短）；
+        //     打空 = 整匣时长；有剩余子弹时装填中可开火（取消装填并使用余弹）
+        // ==================================================================
+        [Test]
+        public void RealWeapons_ReloadDuration_ScalesWithUsedBullets_AndPartialFire()
+        {
+            foreach (WeaponDef def in WeaponDatabase.Guns)
+            {
+                Assert.Greater(def.reloadTime, 0f, def.id + " 整匣装填时间应为正");
+                Assert.Greater(def.magSize, 0, def.id + " 弹匣应为正");
+
+                // 已用 1..满弹匣：装填时长严格递增，满弹匣（打空补满）= reloadTime
+                float prev = 0f;
+                for (int used = 1; used <= def.magSize; used++)
+                {
+                    float d = WeaponRuntime.ReloadDuration(def, def.magSize, used);
+                    Assert.Greater(d, prev, def.id + "：已用 " + used + " 发应比已用 " + (used - 1) + " 发装填更久（剩余越少越久）");
+                    prev = d;
+                }
+                Assert.AreEqual(def.reloadTime, WeaponRuntime.ReloadDuration(def, def.magSize, def.magSize), 0.0001f, def.id + "：打空补满 = 整匣装填时间");
+                if (def.magSize > 1)
+                    Assert.Less(WeaponRuntime.ReloadDuration(def, def.magSize, 1), def.reloadTime, def.id + "：只剩 1 发未用（用掉 1 发）时装填应短于整匣");
+                else
+                    Assert.AreEqual(def.reloadTime, WeaponRuntime.ReloadDuration(def, def.magSize, 1), 0.0001f, def.id + "：单发武器装填 = 整匣时间");
+            }
+
+            // 真实武器实例：火枪 6 发、整匣 0.75 秒 → 用 1 发 0.125 秒、用 5 发 0.625 秒、打空 0.75 秒
+            WeaponDef musket = WeaponDatabase.ById("musket");
+            WeaponRuntime w = new WeaponRuntime(musket);
+            Assert.AreEqual(0.75f, musket.reloadTime, 0.0001f);
+            Assert.IsTrue(w.TryFire());                          // 用 1 发 → 余 5
+            w.Tick(musket.fireInterval);                         // 射击冷却结束（0.3s < 停火延迟 0.4s，不会自动装填）
+            Assert.IsFalse(w.IsReloading);
+            w.ForceReload();
+            Assert.IsTrue(w.IsReloading);
+            Assert.AreEqual(1, w.ReloadBullets);
+            Assert.AreEqual(0.75f * 1f / 6f, w.ReloadTotal, 0.0001f, "火枪用 1 发：装填 0.125 秒");
+            Assert.IsTrue(w.CanFire, "装填中还有 5 发余弹 → 可开火");
+
+            // 装填中开火：消耗剩余子弹并取消装填；连续使用余弹直到打空 → 立刻进入整匣装填
+            int fired = 1;
+            while (w.Ammo > 0)
+            {
+                if (w.Ammo == 1)
+                {
+                    // 最后一发之前手动装填一次（用 5 发 → 0.625 秒），验证「装填中打出最后一发 → 立刻整匣装填」
+                    w.ForceReload();
+                    Assert.IsTrue(w.IsReloading);
+                    Assert.AreEqual(0.75f * 5f / 6f, w.ReloadTotal, 0.0001f, "火枪用 5 发：装填 0.625 秒");
+                }
+                Assert.IsTrue(w.CanFire, "余弹 " + w.Ammo + " 发时应可开火（装填中亦可）");
+                Assert.IsTrue(w.TryFire(), "第 " + (fired + 1) + " 发开火成功");
+                fired++;
+                if (w.Ammo > 0) w.Tick(musket.fireInterval);   // 等冷却；0.3s < 停火延迟 0.4s，不会自动装填
+            }
+            Assert.AreEqual(musket.magSize, fired, "打空全部 6 发");
+            Assert.AreEqual(0, w.Ammo);
+            Assert.IsTrue(w.IsReloading, "打空后立刻进入整匣装填");
+            Assert.AreEqual(musket.magSize, w.ReloadBullets);
+            Assert.AreEqual(musket.reloadTime, w.ReloadTotal, 0.0001f, "整匣装填 0.75 秒");
+            Assert.IsFalse(w.CanFire, "空仓装填中不能开火");
         }
     }
 }

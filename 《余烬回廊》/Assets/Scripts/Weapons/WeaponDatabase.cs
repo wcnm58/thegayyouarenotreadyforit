@@ -3,6 +3,8 @@ namespace EmberCorridor
     /// <summary>
     /// 枪械静态数值表（弓箭 / 火枪 / 火炮 / 炸药 / 烟花炮）。
     /// 调手感只改这里的数字，不需要动任何逻辑代码。
+    /// 装填规则（v4.5）：reloadTime 是整匣（空弹匣补满）的装填时长；实际装填时长 = reloadTime × 已用子弹数 / 弹匣上限，
+    /// 即剩余未使用子弹越多、装填越快；装填过程中仍可用剩余子弹开火（开火会取消本次装填）。
     /// 1 unit ≈ 16 像素（对应策划书里 480×270 的画面基准）。
     /// </summary>
     public static class WeaponDatabase
@@ -14,7 +16,7 @@ namespace EmberCorridor
             {
                 id = "bow", displayName = "弓箭", kind = ProjectileKind.Arrow,
                 damage = 6f, fireInterval = 0.15f, magSize = 12,
-                reloadTime = 1.00f, reloadEmptyTime = 0.62f, reloadDelay = 0.30f,
+                reloadTime = 0.62f, reloadDelay = 0.30f,
                 projectileSpeed = 26f, spreadDeg = 1.5f,
                 splashRadius = 0f, splashDamage = 0f,
                 gravityScale = 0f, lifetime = 1.0f, projectileRadius = 0.14f
@@ -25,7 +27,7 @@ namespace EmberCorridor
             {
                 id = "musket", displayName = "火枪", kind = ProjectileKind.Bullet,
                 damage = 14f, fireInterval = 0.30f, magSize = 6,
-                reloadTime = 1.20f, reloadEmptyTime = 0.75f, reloadDelay = 0.40f,
+                reloadTime = 0.75f, reloadDelay = 0.40f,
                 projectileSpeed = 23f, spreadDeg = 2.5f,
                 splashRadius = 0f, splashDamage = 0f,
                 gravityScale = 0f, lifetime = 1.1f, projectileRadius = 0.15f
@@ -36,7 +38,7 @@ namespace EmberCorridor
             {
                 id = "cannon", displayName = "火炮", kind = ProjectileKind.Shell,
                 damage = 30f, fireInterval = 0.85f, magSize = 2,
-                reloadTime = 2.10f, reloadEmptyTime = 1.40f, reloadDelay = 0.60f,
+                reloadTime = 1.40f, reloadDelay = 0.60f,
                 projectileSpeed = 16f, spreadDeg = 3.0f,
                 splashRadius = 2.2f, splashDamage = 12f,
                 gravityScale = 0f, lifetime = 1.4f, projectileRadius = 0.22f
@@ -47,7 +49,7 @@ namespace EmberCorridor
             {
                 id = "bomb", displayName = "炸药", kind = ProjectileKind.Bomb,
                 damage = 50f, fireInterval = 0.60f, magSize = 1,
-                reloadTime = 2.30f, reloadEmptyTime = 2.30f, reloadDelay = 0.40f,
+                reloadTime = 2.30f, reloadDelay = 0.40f,
                 projectileSpeed = 17f, spreadDeg = 0f,
                 splashRadius = 2.8f, splashDamage = 0f, // 0：范围内所有敌人均吃 damage（56）
                 gravityScale = 1.1f, lifetime = 2.2f, projectileRadius = 0.22f
@@ -61,7 +63,7 @@ namespace EmberCorridor
             {
                 id = "firework", displayName = "烟花炮", kind = ProjectileKind.Firework,
                 damage = 44f, fireInterval = 0.85f, magSize = 2,
-                reloadTime = 2.10f, reloadEmptyTime = 1.40f, reloadDelay = 0.60f,
+                reloadTime = 1.40f, reloadDelay = 0.60f,
                 projectileSpeed = 18f, spreadDeg = 0f,
                 splashRadius = 1.8f, splashDamage = 0f,
                 gravityScale = 0f, lifetime = 1.4f, projectileRadius = 0.28f

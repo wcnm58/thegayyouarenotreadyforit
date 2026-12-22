@@ -46,7 +46,7 @@ namespace EmberCorridor
                         "单发伤害    " + N(bow.damage),
                         "射击间隔    " + F2(bow.fireInterval) + " 秒（约 " + (1f / bow.fireInterval).ToString("0.0") + " 发/秒）",
                         "弹匣容量    " + bow.magSize + " 发",
-                        "装填时间    " + F2(bow.reloadTime) + " 秒（打空后 " + F2(bow.reloadEmptyTime) + " 秒）",
+                        "装填时间    整匣 " + F2(bow.reloadTime) + " 秒（每发 " + F2(bow.reloadTime / bow.magSize) + " 秒；剩余子弹越多越快，装填中可用剩余子弹）",
                         "弹速 / 散布    " + N(bow.projectileSpeed) + " / " + N(bow.spreadDeg) + "°",
                         "攻击套加成    4 件：弓箭射速 +15%；6 件「箭雨」：每第 5 发额外射出 2 支散射箭（各 60% 伤害）"
                     }
@@ -61,7 +61,7 @@ namespace EmberCorridor
                         "单发伤害    " + N(musket.damage),
                         "射击间隔    " + F2(musket.fireInterval) + " 秒（约 " + (1f / musket.fireInterval).ToString("0.0") + " 发/秒）",
                         "弹匣容量    " + musket.magSize + " 发",
-                        "装填时间    " + F2(musket.reloadTime) + " 秒（打空后 " + F2(musket.reloadEmptyTime) + " 秒）",
+                        "装填时间    整匣 " + F2(musket.reloadTime) + " 秒（每发 " + F2(musket.reloadTime / musket.magSize) + " 秒；剩余子弹越多越快，装填中可用剩余子弹）",
                         "弹速 / 散布    " + N(musket.projectileSpeed) + " / " + N(musket.spreadDeg) + "°",
                         "攻击套加成    4 件：弹匣 +2、装填时间 −15%；6 件「贯穿」：子弹穿透敌人（每多穿 1 个伤害 −25%，最多 3 个）"
                     }
@@ -76,7 +76,7 @@ namespace EmberCorridor
                         "单发伤害    " + N(cannon.damage),
                         "射击间隔    " + F2(cannon.fireInterval) + " 秒",
                         "弹匣容量    " + cannon.magSize + " 发",
-                        "装填时间    " + F2(cannon.reloadTime) + " 秒（打空后 " + F2(cannon.reloadEmptyTime) + " 秒）",
+                        "装填时间    整匣 " + F2(cannon.reloadTime) + " 秒（每发 " + F2(cannon.reloadTime / cannon.magSize) + " 秒；剩余子弹越多越快，装填中可用剩余子弹）",
                         "弹速 / 散布    " + N(cannon.projectileSpeed) + " / " + N(cannon.spreadDeg) + "°",
                         "溅射半径 / 伤害    " + N(cannon.splashRadius) + " 格 / " + N(cannon.splashDamage),
                         "攻击套加成    4 件：溅射范围 +25%；6 件「震荡」：溅射命中击退并眩晕 0.5 秒（首领改为减速 30%，持续 2 秒）"
@@ -92,7 +92,7 @@ namespace EmberCorridor
                         "爆炸伤害    " + N(bomb.damage) + "（范围内全额）",
                         "投掷间隔    " + F2(bomb.fireInterval) + " 秒",
                         "弹匣容量    " + bomb.magSize + " 发",
-                        "装填时间    " + F2(bomb.reloadTime) + " 秒",
+                        "装填时间    整匣 " + F2(bomb.reloadTime) + " 秒（单发装填；装填中可用剩余子弹）",
                         "爆炸半径    " + N(bomb.splashRadius) + " 格 · 抛物线重力 ×" + N(bomb.gravityScale),
                         "破台    每发削减可破坏高台 1.5 点耐久（总耐久 3，两发炸塌；脚下正踩的高台除外）",
                         "攻击套加成    4 件：爆炸范围 +25%；6 件「二次爆破」：爆炸 0.4 秒后原地再爆炸一次（50% 伤害、70% 范围）"
@@ -108,7 +108,7 @@ namespace EmberCorridor
                         "爆炸伤害    " + N(firework.damage * Projectile.FireworkDamageMul) + "（终点 / 提前爆炸对半径 " + N(firework.splashRadius * 1.25f) + " 格内尚未被本发命中的敌人结算）",
                         "路径伤害    " + N(firework.damage * Projectile.FireworkDamageMul) + "（命中路径敌人时对其半径 " + N(firework.splashRadius) + " 格范围结算，同一发不重复命中同一敌人）",
                         "射击间隔    " + F2(firework.fireInterval) + " 秒（与火炮相同）",
-                        "弹匣容量    " + firework.magSize + " 发 · 装填 " + F2(firework.reloadTime) + " 秒（打空后 " + F2(firework.reloadEmptyTime) + " 秒）",
+                        "弹匣容量    " + firework.magSize + " 发 · 整匣装填 " + F2(firework.reloadTime) + " 秒（每发 " + F2(firework.reloadTime / firework.magSize) + " 秒；剩余越多越快，装填中可用剩余子弹）",
                         "弹道    直线穿透 · 射速 " + N(firework.projectileSpeed) + " 格/秒 · 射程 " + N(firework.projectileSpeed * firework.lifetime) + " 格 · 无散布",
                         "爆炸判定    命中后下一帧遍历剩余弹道；前方无未命中敌人 → 立刻原地爆炸（范围 ×1.25）；整条弹道未命中任何敌人则飞到射程终点爆炸",
                         "满级被动（火器 +9）    灼烧命中的敌人（路径范围伤害或爆炸）：每秒造成其最大生命 " + N(Enemy.FireworkBurnMaxHpPerSec * 100f) + "% 的伤害，持续 " + N(Enemy.FireworkBurnDuration) + " 秒（每 0.5 秒结算一次）"

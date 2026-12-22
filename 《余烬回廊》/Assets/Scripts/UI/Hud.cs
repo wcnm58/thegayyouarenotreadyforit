@@ -381,7 +381,7 @@ namespace EmberCorridor
                 Label(new Rect(r.x + r.width - 150f, r.y + 3f, 136f, 18f), badge, 12,
                     !unlocked ? new Color(0.72f, 0.52f, 0.40f, 1f) : (chosen ? ColGold : ColDim), TextAnchor.MiddleRight);
                 string stat = "伤害 " + def.damage.ToString("0.##") + "  ·  间隔 " + def.fireInterval.ToString("0.00") + "s"
-                            + "  ·  弹匣 " + def.magSize + "  ·  装填 " + def.reloadTime.ToString("0.00") + "s";
+                            + "  ·  弹匣 " + def.magSize + "  ·  装填 " + def.reloadTime.ToString("0.00") + "s/整匣";
                 if (unlocked) stat += "  ·  Lv" + meta.WeaponLevel(i) + "（×" + meta.WeaponDamageMultiplier(i).ToString("0.00") + "）";
                 Label(new Rect(r.x + 16f, r.y + 21f, r.width - 32f, 16f), stat, 11, ColGoldLight);
                 Label(new Rect(r.x + 16f, r.y + 37f, r.width - 32f, 16f),
@@ -2039,7 +2039,8 @@ namespace EmberCorridor
                     {
                         Box(new Rect(barX, r.y + 30f, barW, 10f), new Color(0.14f, 0.17f, 0.22f, 1f));
                         Box(new Rect(barX, r.y + 30f, barW * w.ReloadProgress, 10f), active ? ColGold : new Color(0.70f, 0.60f, 0.45f, 1f));
-                        Label(new Rect(r.x + 4f, r.y + 40f, gunW - 8f, 12f), "装填中", 10, ColDim, TextAnchor.MiddleCenter);
+                        Label(new Rect(r.x + 4f, r.y + 40f, gunW - 8f, 12f),
+                            w.Ammo > 0 ? "装填中 · 余 " + w.Ammo + " 发可射击" : "装填中", 10, ColDim, TextAnchor.MiddleCenter);
                     }
                     else
                     {

@@ -30,8 +30,7 @@ namespace EmberCorridor
         public float fireInterval;     // 两发之间的最小间隔（秒）——决定射速
         public int magSize;            // 弹匣容量
 
-        public float reloadTime;       // 弹匣未打空时的装填时间（秒）
-        public float reloadEmptyTime;  // 打空后的装填时间（秒）——更快，鼓励打空
+        public float reloadTime;       // 整匣装填时间（秒）：空弹匣补满整匣的时长；装填时长按「已使用子弹数」等比缩短（每发 = reloadTime / 弹匣上限，剩余子弹越多越快）
         public float reloadDelay;      // 未打空时，停火多久后自动开始装填（秒）
 
         public float projectileSpeed;  // 弹速（Unity 世界单位 / 秒）

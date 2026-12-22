@@ -6,6 +6,13 @@ namespace EmberCorridor
     /// 一把武器的运行时状态：当前弹药、冷却、是否在装填、装填进度。
     /// 刻意不引用 UnityEngine —— 这样可以直接用 dotnet 做单元测试。
     /// PlayerShooter 为每把枪各持有一个实例，切枪时状态互不影响。
+    ///
+    /// 装填规则（v4.5）：
+    /// - 装填时长取决于「已使用子弹数」：ReloadDuration = reloadTime × 已用子弹数 / 弹匣上限，
+    ///   即剩余未使用子弹越多、装填越快；打空后补满整匣 = reloadTime（最长）。
+    /// - 装填过程中只要弹匣里还有剩余子弹，仍然可以开火（CanFire 不再要求 !IsReloading）；
+    ///   开火会取消本次装填并消耗 1 发，之后按常规规则重新进入停火延迟 / 空仓装填。
+    /// - 打空最后一发立刻进入整匣装填（不等停火延迟）；未打空时停火 reloadDelay 秒后自动装填。
     /// </summary>
     public class WeaponRuntime
     {
@@ -28,8 +35,11 @@ namespace EmberCorridor
         /// <summary>装填还剩多少秒。</summary>
         public float ReloadRemaining { get; private set; }
 
-        /// <summary>本次装填的总时长（用于画进度条）。</summary>
+        /// <summary>本次装填的总时长（按开始装填时的已用子弹数计算，用于画进度条）。</summary>
         public float ReloadTotal { get; private set; }
+
+        /// <summary>本次装填要补几发（= 开始装填时的已使用子弹数；未在装填时为 0）。</summary>
+        public int ReloadBullets { get; private set; }
 
         /// <summary>距离停火自动装填的倒计时。</summary>
         private float _reloadDelayTimer;
@@ -46,13 +56,31 @@ namespace EmberCorridor
             IsReloading = false;
             ReloadRemaining = 0f;
             ReloadTotal = 0f;
+            ReloadBullets = 0;
             _reloadDelayTimer = 0f;
         }
 
-        /// <summary>现在是否能开火（没在装填、冷却好了、有子弹）。</summary>
+        /// <summary>
+        /// 装填总时长：整匣装填时间 × 已使用子弹数 / 弹匣上限（剩余未使用子弹越多越短；打空补满 = 整匣时间）。
+        /// </summary>
+        public static float ReloadDuration(WeaponDef def, int maxAmmo, int usedBullets, float reloadMul = 1f)
+        {
+            if (def == null || maxAmmo <= 0) return 0f;
+            int used = usedBullets < 1 ? 1 : (usedBullets > maxAmmo ? maxAmmo : usedBullets);
+            float mul = reloadMul > 0f ? reloadMul : 1f;
+            return def.reloadTime * ((float)used / maxAmmo) * mul;
+        }
+
+        /// <summary>现在是否能开火：冷却好了且还有子弹。装填中只要还有剩余子弹也能开火（会取消本次装填）。</summary>
         public bool CanFire
         {
-            get { return !IsReloading && Cooldown <= 0f && Ammo > 0; }
+            get { return Cooldown <= 0f && Ammo > 0; }
+        }
+
+        /// <summary>当前是否处于「还有剩余子弹的装填中」（此时可以开火打断装填）。</summary>
+        public bool CanFireWhileReloading
+        {
+            get { return IsReloading && Ammo > 0; }
         }
 
         /// <summary>装填进度 0~1，未在装填时返回 0。</summary>
@@ -70,19 +98,22 @@ namespace EmberCorridor
 
         /// <summary>
         /// 尝试开火：成功则消耗 1 发子弹并返回 true。
-        /// 打空最后一发时立刻进入「空仓装填」（更快）；
-        /// 未打空时只记录一个停火延迟，停火超过 reloadDelay 才会自动补满。
+        /// - 装填中且还有剩余子弹：取消本次装填并直接打出这发（打空则立刻进入整匣装填，否则进入停火延迟）。
+        /// - 打空最后一发时立刻进入整匣装填；未打空时只记录停火延迟，停火超过 reloadDelay 才会自动装填。
         /// </summary>
         public bool TryFire()
         {
             if (!CanFire) return false;
+
+            // 装填中开火：中断本次装填，使用弹匣里剩余的子弹
+            if (IsReloading) CancelReload();
 
             Ammo--;
             Cooldown = Def.fireInterval * _fireIntervalMul;
 
             if (Ammo <= 0)
             {
-                StartReload(true);
+                StartReload();
             }
             else
             {
@@ -108,6 +139,7 @@ namespace EmberCorridor
                 {
                     ReloadRemaining = 0f;
                     ReloadTotal = 0f;
+                    ReloadBullets = 0;
                     IsReloading = false;
                     Ammo = MaxAmmo;
                 }
@@ -123,7 +155,7 @@ namespace EmberCorridor
                 }
                 else
                 {
-                    StartReload(Ammo <= 0);
+                    StartReload();
                 }
             }
         }
@@ -132,7 +164,7 @@ namespace EmberCorridor
         public void ForceReload()
         {
             if (IsReloading || Ammo >= MaxAmmo) return;
-            StartReload(Ammo <= 0);
+            StartReload();
         }
 
         /// <summary>重置为满弹匣（开局 / 复活时用）。</summary>
@@ -143,15 +175,29 @@ namespace EmberCorridor
             IsReloading = false;
             ReloadRemaining = 0f;
             ReloadTotal = 0f;
+            ReloadBullets = 0;
             _reloadDelayTimer = 0f;
         }
 
-        private void StartReload(bool empty)
+        /// <summary>开始装填：时长按当前已使用子弹数计算（剩余越多越短）。</summary>
+        private void StartReload()
         {
+            int used = MaxAmmo - Ammo;
+            if (used <= 0) return;
             IsReloading = true;
-            ReloadTotal = (empty ? Def.reloadEmptyTime : Def.reloadTime) * _reloadMul;
+            ReloadBullets = used;
+            ReloadTotal = ReloadDuration(Def, MaxAmmo, used, _reloadMul);
             ReloadRemaining = ReloadTotal;
             _reloadDelayTimer = 0f;
+        }
+
+        /// <summary>取消当前装填（装填中开火时调用）：不补弹，进度清零。</summary>
+        private void CancelReload()
+        {
+            IsReloading = false;
+            ReloadRemaining = 0f;
+            ReloadTotal = 0f;
+            ReloadBullets = 0;
         }
     }
 }
