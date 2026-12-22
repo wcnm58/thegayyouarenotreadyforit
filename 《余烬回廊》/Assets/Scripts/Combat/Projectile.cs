@@ -16,9 +16,36 @@ namespace EmberCorridor
     /// </summary>
     public class Projectile : MonoBehaviour
     {
-        // 复用的检测缓冲区，避免每帧产生垃圾
-        private static readonly Collider2D[] HitBuffer = new Collider2D[24];
-        private static readonly Collider2D[] ExplodeBuffer = new Collider2D[48];
+        // 复用的检测缓冲区，避免每帧产生垃圾。
+        // 缓冲区只是「快路径」：一旦 NonAlloc 结果把缓冲区填满（说明可能还有目标没装下），
+        // 统一走 OverlapCircleSafe 回退到全量查询，不会漏结算（生存模式高波次怪多时尤其重要）。
+        public const int HitBufferSize = 24;
+        public const int ExplodeBufferSize = 64;
+        private static readonly Collider2D[] HitBuffer = new Collider2D[HitBufferSize];
+        private static readonly Collider2D[] ExplodeBuffer = new Collider2D[ExplodeBufferSize];
+
+        /// <summary>范围查询发生缓冲区溢出并触发全量回退的次数（诊断 / 测试用）。</summary>
+        public static int OverlapOverflowCount { get; private set; }
+        public static void ResetOverlapStats() { OverlapOverflowCount = 0; }
+
+        /// <summary>
+        /// 范围检测的溢出兜底：优先用固定缓冲区 NonAlloc；若返回数量等于缓冲区长度（缓冲区被填满，
+        /// 可能还有更多 Collider 没装下），回退到 OverlapCircleAll 取全量结果，避免溢出时漏掉目标。
+        /// 返回的数组只在本次调用内有效（静态复用缓冲区或临时数组）。
+        /// </summary>
+        private static Collider2D[] OverlapCircleSafe(Vector2 pos, float radius, Collider2D[] buffer, out int count)
+        {
+            int n = Physics2D.OverlapCircleNonAlloc(pos, radius, buffer);
+            if (n < buffer.Length)
+            {
+                count = n;
+                return buffer;
+            }
+            OverlapOverflowCount++;
+            Collider2D[] all = Physics2D.OverlapCircleAll(pos, radius);
+            count = all.Length;
+            return all;
+        }
 
         private Vector2 _velocity;
         private float _gravityPerSec;
@@ -452,11 +479,12 @@ namespace EmberCorridor
         /// </summary>
         public static int DealFireworkBlast(Vector2 pos, float radius, float dmg, bool burn, HashSet<Enemy> hitSet)
         {
-            int n = Physics2D.OverlapCircleNonAlloc(pos, radius, ExplodeBuffer);
+            int n;
+            Collider2D[] cols = OverlapCircleSafe(pos, radius, ExplodeBuffer, out n);
             int count = 0;
             for (int i = 0; i < n; i++)
             {
-                Collider2D col = ExplodeBuffer[i];
+                Collider2D col = cols[i];
                 if (col == null) continue;
                 Enemy e = col.GetComponent<Enemy>();
                 if (e == null || !e.IsAlive) continue;
@@ -474,10 +502,11 @@ namespace EmberCorridor
         /// <summary>检测下一位置是否命中。命中返回 true（后果已处理，弹体已销毁）。</summary>
         private bool CheckImpact(Vector2 pos)
         {
-            int n = Physics2D.OverlapCircleNonAlloc(pos, _hitRadius, HitBuffer);
+            int n;
+            Collider2D[] cols = OverlapCircleSafe(pos, _hitRadius, HitBuffer, out n);
             for (int i = 0; i < n; i++)
             {
-                Collider2D col = HitBuffer[i];
+                Collider2D col = cols[i];
                 if (col == null) continue;
 
                 if (_fromEnemy)
@@ -666,10 +695,11 @@ namespace EmberCorridor
         public static void DealExplosion(Vector2 pos, float radius, float dmg, ProjectileKind kind, bool fromEnemy,
             Enemy exclude, bool stunSplash)
         {
-            int n = Physics2D.OverlapCircleNonAlloc(pos, radius, ExplodeBuffer);
+            int n;
+            Collider2D[] cols = OverlapCircleSafe(pos, radius, ExplodeBuffer, out n);
             for (int i = 0; i < n; i++)
             {
-                Collider2D col = ExplodeBuffer[i];
+                Collider2D col = cols[i];
                 if (col == null) continue;
                 Enemy e = col.GetComponent<Enemy>();
                 if (e == null || !e.IsAlive || e == exclude) continue;

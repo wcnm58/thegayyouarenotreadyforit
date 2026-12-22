@@ -901,22 +901,100 @@ namespace EmberCorridor
         }
 
         // ------------------------------------------------------------------
-        // 生存模式：无限波次，每 15 秒一波，敌人越来越多、血量和伤害逐波递增
+        // 生存模式：无限波次，每 15 秒一波。
+        // v4.4（压力测试后）：数值与同屏数量都有上限——同屏敌人封顶 36；血量 / 伤害倍率改为渐近软上限；
+        // 高波次的难度主要来自敌人组合（每波开场保底混入飞行远程兵 + 飞行自爆兵，出怪池中两者占比随波次提高），
+        // 而不是无限堆叠血量与数量。
         // ------------------------------------------------------------------
+        /// <summary>生存模式同屏敌人上限（每波出怪都不超过该值）：35~40 区间取 36，兼顾战斗强度与性能。</summary>
+        public const int SurvivalMaxAliveCap = 36;
+        public const int SurvivalBaseAliveCap = 14;          // 第 1 波同屏上限
+        public const int SurvivalAliveCapPerWave = 2;        // 每波 +2，达到 SurvivalMaxAliveCap 后不再增加
+        public const float SurvivalHpCap = 3.2f;             // 敌人血量倍率软上限（渐近线，永不达到 / 超过）
+        public const float SurvivalDmgCap = 2.2f;            // 敌人伤害倍率软上限（渐近线）
+        public const float SurvivalHpGrowthPerWave = 0.12f;  // 第 1 波附近的初始增速（每波 +12%）
+        public const float SurvivalDmgGrowthPerWave = 0.08f; // 第 1 波附近的初始增速（每波 +8%）
+        public const float SurvivalMinIntervalScale = 0.55f; // 出怪间隔缩放下限
+        public const int SurvivalEscortFlyerMax = 4;         // 每波开场保底飞行怪上限
+        public const int SurvivalEscortBomberMax = 3;        // 每波开场保底飞行自爆兵上限
+
+        /// <summary>生存模式同屏敌人上限：14 + 2×(wave-1)，封顶 SurvivalMaxAliveCap（36）。</summary>
+        public static int SurvivalAliveCap(int wave)
+        {
+            wave = Mathf.Max(1, wave);
+            return Mathf.Min(SurvivalMaxAliveCap, SurvivalBaseAliveCap + SurvivalAliveCapPerWave * (wave - 1));
+        }
+
+        /// <summary>生存模式敌人血量倍率：从 1 起按初始增速增长，向 SurvivalHpCap 渐近（软上限，单调递增且永不越界）。</summary>
+        public static float SurvivalHpMultiplier(int wave)
+        {
+            float w = Mathf.Max(0, wave - 1);
+            float span = SurvivalHpCap - 1f;
+            return 1f + span * (1f - Mathf.Exp(-SurvivalHpGrowthPerWave * w / span));
+        }
+
+        /// <summary>生存模式敌人伤害倍率：从 1 起按初始增速增长，向 SurvivalDmgCap 渐近（软上限）。</summary>
+        public static float SurvivalDmgMultiplier(int wave)
+        {
+            float w = Mathf.Max(0, wave - 1);
+            float span = SurvivalDmgCap - 1f;
+            return 1f + span * (1f - Mathf.Exp(-SurvivalDmgGrowthPerWave * w / span));
+        }
+
+        /// <summary>生存模式出怪间隔缩放：波次越高越短，下限 SurvivalMinIntervalScale。</summary>
+        public static float SurvivalIntervalScale(int wave)
+        {
+            float w = Mathf.Max(0, wave - 1);
+            return Mathf.Max(SurvivalMinIntervalScale, 1.15f - w * 0.07f);
+        }
+
+        /// <summary>每波开场保底混入的飞行远程兵（飞行怪）与飞行自爆兵数量：每波至少各 1 只，随波次增加并有封顶。</summary>
+        public static void SurvivalWaveEscort(int wave, out int flyers, out int bombers)
+        {
+            wave = Mathf.Max(1, wave);
+            flyers = Mathf.Min(SurvivalEscortFlyerMax, 1 + (wave - 1) / 3);
+            bombers = Mathf.Min(SurvivalEscortBomberMax, 1 + (wave - 1) / 4);
+        }
+
         private void UpdateSurvival(float dt)
         {
             if (!CheckSpawnUnlock()) return;   // 向右走出一段距离后才开始计时与出怪
             _surviveTimer += dt;
 
+            int prevWave = _survivalWave;
             _survivalWave = Mathf.FloorToInt(_surviveTimer / 15f) + 1;
-            _runtimeHpMul = 1f + (_survivalWave - 1) * 0.12f;
-            _runtimeDmgMul = 1f + (_survivalWave - 1) * 0.08f;
+            _runtimeHpMul = SurvivalHpMultiplier(_survivalWave);
+            _runtimeDmgMul = SurvivalDmgMultiplier(_survivalWave);
 
-            // 高峰 / 低谷节奏整波刷出，波次越高间隔越短、同屏上限越高
-            int cap = 14 + _survivalWave * 2;
-            float scale = Mathf.Max(0.55f, 1.15f - (_survivalWave - 1) * 0.07f);
+            // 进入新一波：开场保底混入飞行远程兵 + 飞行自爆兵（受同屏上限约束）
+            if (_survivalWave > prevWave && _survivalWave > 1) SpawnSurvivalWaveEscort(_survivalWave);
+
+            // 高峰 / 低谷节奏整波刷出，波次越高间隔越短（有下限）、同屏上限有封顶
+            int cap = SurvivalAliveCap(_survivalWave);
+            float scale = SurvivalIntervalScale(_survivalWave);
             UpdateContinuousSpawns(dt, PickSurvivalKind, cap, scale,
                 Def.width - 1.2f, 1.2f, Def.width - 1.2f);
+        }
+
+        /// <summary>生存模式每波开场：从场地右侧刷入保底数量的飞行怪（飞行远程兵）与飞行自爆兵，不超过当前波次同屏上限。</summary>
+        private void SpawnSurvivalWaveEscort(int wave)
+        {
+            int flyers, bombers;
+            SurvivalWaveEscort(wave, out flyers, out bombers);
+            int cap = SurvivalAliveCap(wave);
+            float edgeX = Def.width - 1.2f;
+            for (int i = 0; i < flyers; i++)
+            {
+                if (Enemy.All.Count >= cap) break;
+                Enemy e = SpawnFlyer(1.2f, edgeX, edgeX);
+                if (e != null) _spawnedTotal++;
+            }
+            for (int i = 0; i < bombers; i++)
+            {
+                if (Enemy.All.Count >= cap) break;
+                Enemy e = SpawnBomberAtEdge(1.2f, edgeX, edgeX);
+                if (e != null) _spawnedTotal++;
+            }
         }
 
         private EnemyKind PickSurvivalKind() { return RandomSurvivalKind(_survivalWave); }
@@ -924,21 +1002,26 @@ namespace EmberCorridor
         /// <summary>当前关卡是否允许出现飞行怪：第一章（阶段 0）先不加，第二章起才有。</summary>
         private bool AllowFlyer { get { return Def != null && Def.chapter >= 1; } }
 
-        /// <summary>当前关卡是否允许出现飞行自爆兵：简单模式仅第三章（chapter ≥ 2），困难模式所有关卡。</summary>
+        /// <summary>当前关卡是否允许出现飞行自爆兵（推进 / 防守 / 首领召唤）：简单模式仅第三章（chapter ≥ 2），困难模式所有关卡。</summary>
         private bool AllowBomber { get { return HardMode || (Def != null && Def.chapter >= 2); } }
 
         /// <summary>困难模式战区里，把非盾兵替换成飞行自爆兵的概率（第三章名册本身已含自爆兵）。</summary>
         private const float HardBomberReplaceChance = 0.12f;
 
+        /// <summary>
+        /// 生存模式单只出怪类型：随波次调整组合——飞行远程兵（飞行怪）与飞行自爆兵占比逐波提高，但始终保留近战 / 射手 / 盾兵基本盘。
+        /// </summary>
         private EnemyKind RandomSurvivalKind(int wave)
         {
             float r = Random.value;
-            float shieldChance = Mathf.Min(0.30f, 0.10f + wave * 0.02f);
+            float shieldChance = Mathf.Min(0.26f, 0.10f + wave * 0.015f);     // 第 1 波 11.5% → 上限 26%
             float shooterChance = 0.30f;
-            float flyerChance = AllowFlyer ? Mathf.Min(0.24f, 0.12f + wave * 0.01f) : 0f;
+            float flyerChance = Mathf.Min(0.22f, 0.08f + wave * 0.012f);      // 第 1 波 9.2% → 上限 22%
+            float bomberChance = Mathf.Min(0.14f, 0.02f + wave * 0.012f);     // 第 1 波 3.2% → 上限 14%
             if (r < shieldChance) return EnemyKind.Shield;
             if (r < shieldChance + shooterChance) return EnemyKind.Shooter;
             if (r < shieldChance + shooterChance + flyerChance) return EnemyKind.Flyer;
+            if (r < shieldChance + shooterChance + flyerChance + bomberChance) return EnemyKind.Bomber;
             return EnemyKind.Rusher;
         }
 

@@ -457,17 +457,33 @@ namespace EmberCorridor
 
             float feetY = transform.position.y - Height * 0.5f;
             Vector2 feet = new Vector2(transform.position.x, feetY - 0.03f);
-            int n = Physics2D.OverlapBoxNonAlloc(feet, new Vector2(Width * 0.8f, 0.12f), 0f, _groundHits);
-            for (int i = 0; i < n; i++)
+            Vector2 feetSize = new Vector2(Width * 0.8f, 0.12f);
+            int n = Physics2D.OverlapBoxNonAlloc(feet, feetSize, 0f, _groundHits);
+            if (n < _groundHits.Length)
             {
-                Collider2D c = _groundHits[i];
-                if (c == null || c == BoxCollider || c.isTrigger) continue;
-                if (c.GetComponent<GroundMarker>() == null) continue;
-                if (c.bounds.max.y > feetY + 0.14f) continue;
-                bp = c.GetComponent<BreakablePlatform>();
-                return true;
+                for (int i = 0; i < n; i++)
+                {
+                    if (IsStandableGround(_groundHits[i], feetY, out bp)) return true;
+                }
+                return false;
+            }
+            // 缓冲区被填满（密集怪群 / 大量弹体时可能挤占名额）：回退到全量查询，避免漏掉脚下的地面
+            Collider2D[] all = Physics2D.OverlapBoxAll(feet, feetSize, 0f);
+            for (int i = 0; i < all.Length; i++)
+            {
+                if (IsStandableGround(all[i], feetY, out bp)) return true;
             }
             return false;
+        }
+
+        private bool IsStandableGround(Collider2D c, float feetY, out BreakablePlatform bp)
+        {
+            bp = null;
+            if (c == null || c == BoxCollider || c.isTrigger) return false;
+            if (c.GetComponent<GroundMarker>() == null) return false;
+            if (c.bounds.max.y > feetY + 0.14f) return false;
+            bp = c.GetComponent<BreakablePlatform>();
+            return true;
         }
 
         private void UpdateVisual(float dt)

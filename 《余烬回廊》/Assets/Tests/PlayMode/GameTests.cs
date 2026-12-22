@@ -1759,7 +1759,7 @@ namespace EmberCorridor.Tests
                 for (int i = 0; i < Enemy.All.Count; i++)
                 {
                     Enemy e = Enemy.All[i];
-                    if (e != null && seen.Add(e) && !e.IsFlyer) minSpawnX = Mathf.Min(minSpawnX, e.transform.position.x);
+                    if (e != null && seen.Add(e) && !e.IsFlyer && !e.IsBomber) minSpawnX = Mathf.Min(minSpawnX, e.transform.position.x);
                 }
                 elapsed += Time.deltaTime;
                 yield return null;
@@ -1908,7 +1908,7 @@ namespace EmberCorridor.Tests
                 for (int i = 0; i < Enemy.All.Count; i++)
                 {
                     Enemy e = Enemy.All[i];
-                    if (e != null && seen.Add(e) && !e.IsFlyer)
+                    if (e != null && seen.Add(e) && !e.IsFlyer && !e.IsBomber)
                         minSpawnOffset = Mathf.Min(minSpawnOffset, e.transform.position.x - camRight);
                 }
                 if (Enemy.All.Count > 0)
@@ -5725,6 +5725,193 @@ namespace EmberCorridor.Tests
             int bombersH = 0;
             for (int i = 0; i < Enemy.All.Count; i++) if (Enemy.All[i] != null && Enemy.All[i].IsBomber) bombersH++;
             Assert.AreEqual(1, bombersH, "困难模式第一章首领召唤应混入 1 只自爆兵");
+        }
+
+        // ==================================================================
+        // 92. 生存模式压力测试：同屏上限 / 血量与伤害软上限 / 高波次组合（飞行远程兵 + 自爆兵）长时间运行不失控
+        // ==================================================================
+        [UnityTest]
+        public IEnumerator Survival_LongRun_CapsAndComposition_StayBounded()
+        {
+            // ---- 纯规则：同屏上限与软上限 ----
+            Assert.GreaterOrEqual(LevelManager.SurvivalMaxAliveCap, 35, "同屏敌人上限应在 35~40 左右");
+            Assert.LessOrEqual(LevelManager.SurvivalMaxAliveCap, 40);
+            Assert.AreEqual(14, LevelManager.SurvivalAliveCap(1), "第 1 波同屏上限 14");
+            Assert.AreEqual(20, LevelManager.SurvivalAliveCap(4), "第 4 波同屏上限 20");
+            Assert.AreEqual(LevelManager.SurvivalMaxAliveCap, LevelManager.SurvivalAliveCap(12), "第 12 波达到同屏上限");
+            Assert.AreEqual(LevelManager.SurvivalMaxAliveCap, LevelManager.SurvivalAliveCap(20), "第 20 波同屏上限不再增长");
+            Assert.AreEqual(LevelManager.SurvivalMaxAliveCap, LevelManager.SurvivalAliveCap(999), "任意高波次同屏上限都不超过封顶值");
+            Assert.Less(LevelManager.SurvivalAliveCap(20), 54, "第 20 波同屏上限不再是无上限的 54");
+
+            Assert.AreEqual(1f, LevelManager.SurvivalHpMultiplier(1), 0.0001f, "第 1 波血量倍率 1");
+            Assert.AreEqual(1f, LevelManager.SurvivalDmgMultiplier(1), 0.0001f, "第 1 波伤害倍率 1");
+            for (int w = 2; w <= 200; w++)
+            {
+                if (w <= 60)
+                {
+                    Assert.Greater(LevelManager.SurvivalHpMultiplier(w), LevelManager.SurvivalHpMultiplier(w - 1), "血量倍率随波次单调递增（波 " + w + "）");
+                    Assert.Greater(LevelManager.SurvivalDmgMultiplier(w), LevelManager.SurvivalDmgMultiplier(w - 1), "伤害倍率随波次单调递增（波 " + w + "）");
+                }
+                else
+                {
+                    // 极高波次受 float 精度限制会贴到软上限不再变化，但绝不下降
+                    Assert.GreaterOrEqual(LevelManager.SurvivalHpMultiplier(w), LevelManager.SurvivalHpMultiplier(w - 1), "血量倍率不下降（波 " + w + "）");
+                    Assert.GreaterOrEqual(LevelManager.SurvivalDmgMultiplier(w), LevelManager.SurvivalDmgMultiplier(w - 1), "伤害倍率不下降（波 " + w + "）");
+                }
+                Assert.Less(LevelManager.SurvivalHpMultiplier(w), LevelManager.SurvivalHpCap, "血量倍率不超过软上限（波 " + w + "）");
+                Assert.Less(LevelManager.SurvivalDmgMultiplier(w), LevelManager.SurvivalDmgCap, "伤害倍率不超过软上限（波 " + w + "）");
+            }
+            Assert.Greater(LevelManager.SurvivalHpMultiplier(20), 2.2f, "第 20 波血量倍率仍明显高于初始");
+            Assert.Less(LevelManager.SurvivalHpMultiplier(20), 3.28f, "第 20 波血量倍率低于旧版无上限线性值 3.28");
+            Assert.Less(LevelManager.SurvivalDmgMultiplier(20), 2.52f, "第 20 波伤害倍率低于旧版无上限线性值 2.52");
+            Assert.Less(LevelManager.SurvivalHpMultiplier(200), LevelManager.SurvivalHpCap, "第 200 波仍不越过血量软上限");
+            Assert.Greater(LevelManager.SurvivalHpMultiplier(200), LevelManager.SurvivalHpCap - 0.05f, "高波次血量倍率贴近但不超过软上限");
+            Assert.GreaterOrEqual(LevelManager.SurvivalIntervalScale(1), LevelManager.SurvivalMinIntervalScale);
+            Assert.AreEqual(LevelManager.SurvivalMinIntervalScale, LevelManager.SurvivalIntervalScale(50), 0.0001f, "出怪间隔缩放有下限 0.55");
+
+            // 每波保底混入飞行远程兵（飞行怪）与飞行自爆兵，且数量有封顶
+            for (int w = 1; w <= 60; w++)
+            {
+                int f, b;
+                LevelManager.SurvivalWaveEscort(w, out f, out b);
+                Assert.GreaterOrEqual(f, 1, "第 " + w + " 波至少保底 1 只飞行远程兵");
+                Assert.GreaterOrEqual(b, 1, "第 " + w + " 波至少保底 1 只飞行自爆兵");
+                Assert.LessOrEqual(f, LevelManager.SurvivalEscortFlyerMax);
+                Assert.LessOrEqual(b, LevelManager.SurvivalEscortBomberMax);
+            }
+            int f1, b1, f20, b20;
+            LevelManager.SurvivalWaveEscort(1, out f1, out b1);
+            LevelManager.SurvivalWaveEscort(20, out f20, out b20);
+            Assert.Greater(f20 + b20, f1 + b1, "高波次保底混入的飞行单位更多");
+
+            // ---- 运行时：一路推到高波次，逐帧检查同屏数量与数值上限 ----
+            yield return Boot();
+            _gm.StartSurvival();
+            yield return null;
+            LevelManager level = _gm.Level;
+            PlayerController p = PlayerController.Instance;
+            p.Health.Init(100000f);   // 长时间压力测试：把血量拉高避免中途死亡
+            MovePlayerAway(level.Def.playerStart.x + LevelManager.SpawnUnlockDistance + 0.3f);
+            yield return null;
+            Assert.IsTrue(level.SpawnsUnlocked);
+
+            HashSet<EnemyKind> seenKinds = new HashSet<EnemyKind>();
+            int maxAlive = 0;
+            // 逐波推进到第 30 波（每波停 1 帧，触发每波开场保底混入）
+            for (int w = 2; w <= 30; w++)
+            {
+                SetPrivateField(level, "_surviveTimer", (w - 1) * 15f + 0.05f);
+                yield return null;
+                p.Health.Heal(100000f);
+                Assert.AreEqual(w, level.SurvivalWave, "应推进到第 " + w + " 波");
+                Assert.LessOrEqual(Enemy.All.Count, LevelManager.SurvivalAliveCap(w), "第 " + w + " 波同屏敌人不超过上限");
+                Assert.LessOrEqual(Enemy.All.Count, LevelManager.SurvivalMaxAliveCap, "任何时刻同屏敌人不超过封顶值");
+                maxAlive = Mathf.Max(maxAlive, Enemy.All.Count);
+                for (int i = 0; i < Enemy.All.Count; i++) if (Enemy.All[i] != null) seenKinds.Add(Enemy.All[i].Kind);
+            }
+            Assert.IsTrue(seenKinds.Contains(EnemyKind.Flyer), "生存模式应出现飞行远程兵（飞行怪）");
+            Assert.IsTrue(seenKinds.Contains(EnemyKind.Bomber), "生存模式应出现飞行自爆兵");
+            Assert.AreEqual(LevelManager.SurvivalHpMultiplier(30), level.RuntimeEnemyHpMul, 0.0001f, "第 30 波运行时血量倍率 = 软上限公式");
+            Assert.AreEqual(LevelManager.SurvivalDmgMultiplier(30), level.RuntimeEnemyDmgMul, 0.0001f, "第 30 波运行时伤害倍率 = 软上限公式");
+
+            // 第 30 波真实跑 8 秒：持续出怪期间同屏数量始终不超过上限
+            float t0 = Time.time;
+            while (Time.time - t0 < 8f)
+            {
+                p.Health.Heal(100000f);
+                yield return null;
+                Assert.LessOrEqual(Enemy.All.Count, LevelManager.SurvivalMaxAliveCap, "持续出怪时同屏敌人不超过 " + LevelManager.SurvivalMaxAliveCap + "（实际 " + Enemy.All.Count + "）");
+                Assert.LessOrEqual(Enemy.All.Count, LevelManager.SurvivalAliveCap(level.SurvivalWave), "同屏敌人不超过当前波次上限");
+                maxAlive = Mathf.Max(maxAlive, Enemy.All.Count);
+                for (int i = 0; i < Enemy.All.Count; i++) if (Enemy.All[i] != null) seenKinds.Add(Enemy.All[i].Kind);
+            }
+            Assert.Greater(maxAlive, 10, "第 30 波应有足够多敌人形成压力（峰值 " + maxAlive + "）");
+            Assert.IsTrue(seenKinds.Contains(EnemyKind.Bomber) && seenKinds.Contains(EnemyKind.Flyer), "高波次应持续混有飞行自爆兵与飞行远程兵");
+            Assert.IsTrue(seenKinds.Contains(EnemyKind.Rusher) || seenKinds.Contains(EnemyKind.Shooter) || seenKinds.Contains(EnemyKind.Shield), "高波次仍保留地面敌人基本盘");
+
+            // 跳到第 100 波再跑 4 秒：数值仍被软上限压住，同屏数量仍不超上限，怪物血量不超过 基础 × 软上限
+            SetPrivateField(level, "_surviveTimer", 99 * 15f + 0.05f);
+            yield return null;
+            Assert.AreEqual(100, level.SurvivalWave);
+            Assert.Less(level.RuntimeEnemyHpMul, LevelManager.SurvivalHpCap, "第 100 波血量倍率不超过软上限");
+            Assert.Less(level.RuntimeEnemyDmgMul, LevelManager.SurvivalDmgCap, "第 100 波伤害倍率不超过软上限");
+            Assert.Less(level.RuntimeEnemyHpMul, 3.28f, "第 100 波血量倍率远低于旧版无上限（旧版约 12.9）");
+            t0 = Time.time;
+            while (Time.time - t0 < 4f)
+            {
+                p.Health.Heal(100000f);
+                yield return null;
+                Assert.LessOrEqual(Enemy.All.Count, LevelManager.SurvivalMaxAliveCap, "第 100 波同屏敌人仍不超过封顶值");
+                Assert.LessOrEqual(Enemy.All.Count, LevelManager.SurvivalAliveCap(level.SurvivalWave));
+            }
+            for (int i = 0; i < Enemy.All.Count; i++)
+            {
+                Enemy e = Enemy.All[i];
+                if (e == null || e.Kind == EnemyKind.Boss) continue;
+                float baseHp = e.Kind == EnemyKind.Shield ? Enemy.ShieldBaseHp
+                              : e.Kind == EnemyKind.Shooter ? Enemy.ShooterBaseHp
+                              : e.Kind == EnemyKind.Flyer ? Enemy.FlyerBaseHp
+                              : e.Kind == EnemyKind.Bomber ? Enemy.BomberBaseHp : Enemy.RusherBaseHp;
+                Assert.LessOrEqual(e.Health.maxHp, baseHp * LevelManager.SurvivalHpCap + 0.01f, "第 100 波怪物血量不超过 基础血量 × 血量软上限");
+            }
+            Assert.AreEqual(100, level.SurvivalWave, "高波次运行稳定，无异常中断");
+        }
+
+        // ==================================================================
+        // 93. 范围碰撞缓存溢出兜底：爆炸范围内 Collider 数量超过固定缓冲区容量时，仍结算全部目标
+        // ==================================================================
+        [UnityTest]
+        public IEnumerator Projectile_OverlapBufferOverflow_StillHitsAllTargets()
+        {
+            yield return Boot();
+            yield return StartCleanLevel(0);
+            PlayerController p = PlayerController.Instance;
+            MovePlayerAway(3f);
+            Enemy.DestroyAll();
+            yield return null;
+
+            // 小规模：不触发溢出回退
+            Projectile.ResetOverlapStats();
+            Enemy smallA = Enemy.Spawn(EnemyKind.Shield, new Vector2(12f, 0f));
+            Enemy smallB = Enemy.Spawn(EnemyKind.Shield, new Vector2(12.4f, 0f));
+            smallA.Health.Init(1000f);
+            smallB.Health.Init(1000f);
+            Projectile.DealExplosion(new Vector2(12.2f, 0.6f), 2.5f, 10f, ProjectileKind.Shell, false, null, false);
+            Assert.AreEqual(0, Projectile.OverlapOverflowCount, "目标未超过缓冲区容量时不触发溢出回退");
+            Assert.AreEqual(990f, smallA.Health.currentHp, 0.01f);
+            Assert.AreEqual(990f, smallB.Health.currentHp, 0.01f);
+            Enemy.DestroyAll();
+            yield return null;
+
+            // 大规模：同一点重叠的敌人数量超过 ExplodeBuffer 容量（模拟高波次密集怪群）
+            int total = Projectile.ExplodeBufferSize + 16;
+            Assert.Greater(Projectile.ExplodeBufferSize, 48, "爆炸缓冲区容量已提高（原 48）");
+            Enemy[] crowd = new Enemy[total];
+            for (int i = 0; i < total; i++)
+            {
+                crowd[i] = Enemy.Spawn(EnemyKind.Shield, new Vector2(12f + (i % 4) * 0.05f, 0f));
+                crowd[i].Health.Init(1000f);
+            }
+            yield return null;
+            Assert.AreEqual(total, Enemy.All.Count, "测试怪群数量正确");
+
+            // 1) 普通爆炸（火炮 / 炸药 / 二次爆破共用）：全部目标都应被结算
+            Projectile.ResetOverlapStats();
+            Projectile.DealExplosion(new Vector2(12f, 0.6f), 2.6f, 10f, ProjectileKind.Shell, false, null, false);
+            Assert.GreaterOrEqual(Projectile.OverlapOverflowCount, 1, "超过缓冲区容量时应触发溢出回退");
+            int hitCount = 0;
+            for (int i = 0; i < total; i++)
+                if (crowd[i] != null && crowd[i].Health.currentHp <= 990.01f) hitCount++;
+            Assert.AreEqual(total, hitCount, "溢出时爆炸仍应结算全部 " + total + " 个目标（不会只结算缓冲区里的前 " + Projectile.ExplodeBufferSize + " 个）");
+
+            // 2) 烟花炮范围结算：同样不应漏掉目标
+            for (int i = 0; i < total; i++) if (crowd[i] != null) crowd[i].Health.Init(1000f);
+            int before = Projectile.OverlapOverflowCount;
+            int fwHits = Projectile.DealFireworkBlast(new Vector2(12f, 0.6f), 2.6f, 10f, false, null);
+            Assert.Greater(Projectile.OverlapOverflowCount, before, "烟花炮范围结算溢出时同样回退全量查询");
+            Assert.AreEqual(total, fwHits, "烟花炮范围结算应命中全部 " + total + " 个目标");
+            Enemy.DestroyAll();
+            yield return null;
         }
     }
 }

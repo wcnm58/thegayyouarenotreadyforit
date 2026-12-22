@@ -237,7 +237,10 @@ namespace EmberCorridor
         /// <summary>自爆兵是否已引爆。</summary>
         public bool BomberExploded { get { return _bomberExploded; } }
 
-        /// <summary>当前关卡是否允许出现飞行自爆兵：简单模式仅第三章（chapter ≥ 2），困难模式所有关卡。</summary>
+        /// <summary>
+        /// 当前关卡是否允许出现飞行自爆兵（推进关名册 / 防守出怪池 / 首领召唤）：简单模式仅第三章（chapter ≥ 2），困难模式所有关卡。
+        /// 生存模式不经过这里：按波次单独混入飞行怪与自爆兵（LevelManager.SurvivalWaveEscort / RandomSurvivalKind）。
+        /// </summary>
         public static bool BomberAllowedNow
         {
             get
@@ -2602,15 +2605,29 @@ namespace EmberCorridor
         // ------------------------------------------------------------------
         // 地形探测（统一用 GroundMarker 组件，不依赖 Layer / Tag）
         // ------------------------------------------------------------------
+        private bool IsGroundCollider(Collider2D c)
+        {
+            if (c == null || c == _col) return false;
+            if (c.isTrigger) return false;
+            return c.GetComponent<GroundMarker>() != null;
+        }
+
         private Collider2D OverlapGround(Vector2 point, float radius)
         {
             int n = Physics2D.OverlapCircleNonAlloc(point, radius, _probe);
-            for (int i = 0; i < n; i++)
+            if (n < _probe.Length)
             {
-                Collider2D c = _probe[i];
-                if (c == null || c == _col) continue;
-                if (c.isTrigger) continue;
-                if (c.GetComponent<GroundMarker>() != null) return c;
+                for (int i = 0; i < n; i++)
+                {
+                    if (IsGroundCollider(_probe[i])) return _probe[i];
+                }
+                return null;
+            }
+            // 缓冲区被填满（怪群密集时其他敌人的碰撞体会挤占名额）：回退到全量查询，避免漏掉地面碰撞体
+            Collider2D[] all = Physics2D.OverlapCircleAll(point, radius);
+            for (int i = 0; i < all.Length; i++)
+            {
+                if (IsGroundCollider(all[i])) return all[i];
             }
             return null;
         }

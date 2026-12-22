@@ -319,7 +319,7 @@ namespace EmberCorridor
             }
             if (gm.PendingMode == GameMode.HighScore)
                 return "高分挑战  ·  限时 " + Mathf.RoundToInt(GameManager.HighScoreDuration) + " 秒  ·  封闭竞技场";
-            return "生存模式  ·  无限波次  ·  封闭竞技场";
+            return "生存模式  ·  无限波次  ·  同屏上限 " + LevelManager.SurvivalMaxAliveCap + "  ·  封闭竞技场";
         }
 
         private void DrawPrepare(GameManager gm, float vw, float vh)
