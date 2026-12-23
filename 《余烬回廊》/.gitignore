@@ -32,6 +32,9 @@
 TestResults.xml
 TestLog.txt
 *.log
+# PlayMode 测试运行时自动生成的临时场景
+/Assets/InitTestScene*.unity
+/Assets/InitTestScene*.unity.meta
 
 # 系统文件
 .DS_Store

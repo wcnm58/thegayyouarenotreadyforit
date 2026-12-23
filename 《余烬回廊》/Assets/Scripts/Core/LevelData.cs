@@ -123,6 +123,9 @@ namespace EmberCorridor
         public const int StagesPerChapter = 7;
         public const int LevelCount = ChapterCount * StagesPerChapter;
 
+        /// <summary>最左 / 最右地面向关卡边界外延伸的宽度（配合边界挡板，杜绝从关卡两端掉出地图）。</summary>
+        public const float EdgePad = 6f;
+
         public static readonly string[] ChapterTitles =
         {
             "第一章 · 灰烬外庭",
@@ -221,10 +224,13 @@ namespace EmberCorridor
                 enemyDmgMul = 1f
             };
 
-            // 地面分成三段，中间两道 3.5 宽的缺口（跳一下就过）
-            d.platforms.Add(PlatformSpec.Ground(0f, 22f));
+            // 地面分成三段，中间两道 3.5 宽的缺口（跳一下就过）；
+            // 最左 / 最右两段向关卡边界外延伸（v4.6），配合边界挡板（LevelManager.BuildBoundaryWalls），
+            // 玩家不会因为太靠左或太靠右走出地面掉下去
+            const float edgePad = EdgePad;
+            d.platforms.Add(PlatformSpec.Ground(-edgePad, 22f));
             d.platforms.Add(PlatformSpec.Ground(25.5f, 46f));
-            d.platforms.Add(PlatformSpec.Ground(49.5f, 74f));
+            d.platforms.Add(PlatformSpec.Ground(49.5f, 74f + edgePad));
 
             // 薄平台与可破坏高台
             d.platforms.Add(PlatformSpec.Thin(12f, 2.4f, 5f));
@@ -349,7 +355,12 @@ namespace EmberCorridor
             {
                 float x0 = cursor;
                 float x1 = cursor + segLen;
-                d.platforms.Add(PlatformSpec.Ground(x0, x1));
+                // 最左 / 最右两段地面向关卡边界外延伸（v4.6）：关卡两端不再留有能走下去的地面边缘，
+                // 配合 LevelManager 的边界挡板，玩家不会因为太靠左或太靠右掉出地图。
+                // 内部缺口的边界（x0 / x1）保持原样，只把外侧端点向外延展。
+                float groundLeft = s == 0 ? -EdgePad : x0;
+                float groundRight = s == segCount - 1 ? width + EdgePad : x1;
+                d.platforms.Add(PlatformSpec.Ground(groundLeft, groundRight));
                 cursor = x1 + gapWidth;
 
                 // 每段一块薄平台（顶面 2.2 ~ 2.4）
@@ -400,7 +411,7 @@ namespace EmberCorridor
 
             // 地面向关卡左右边界外延伸（与首领关一致），配合边界挡板（LevelManager.BuildBoundaryWalls），
             // 任何角色都不会从地面边缘掉出平台
-            const float edgePad = 6f;
+            const float edgePad = EdgePad;
             d.platforms.Add(PlatformSpec.Ground(-edgePad, 26f + edgePad));
             d.platforms.Add(PlatformSpec.Thin(5f, 2.2f, 4.8f));
             d.platforms.Add(PlatformSpec.Thin(21f, 2.2f, 4.8f));
@@ -436,7 +447,7 @@ namespace EmberCorridor
             };
 
             // 挑战竞技场与防守关同样：地面向边界外延伸 + 边界挡板，不会有能掉出去的地面边缘
-            const float edgePad = 6f;
+            const float edgePad = EdgePad;
             d.platforms.Add(PlatformSpec.Ground(-edgePad, 26f + edgePad));
             d.platforms.Add(PlatformSpec.Thin(5f, 2.2f, 4.8f));
             d.platforms.Add(PlatformSpec.Thin(21f, 2.2f, 4.8f));
@@ -470,7 +481,7 @@ namespace EmberCorridor
 
             // 首领关：最下层地面向关卡左右边界外延伸（全覆盖），关卡边界处另有不可见挡板
             // （见 LevelManager.BuildBoundaryWalls），任何角色都走不到会掉下去的边缘
-            const float edgePad = 6f;
+            const float edgePad = EdgePad;
             d.platforms.Add(PlatformSpec.Ground(-edgePad, levelWidth + edgePad));
 
             // 横向展开的平台：与推进关一致的三层错落薄平台（全部不可破坏，不挡住走位）

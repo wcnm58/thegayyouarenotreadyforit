@@ -6079,6 +6079,88 @@ namespace EmberCorridor.Tests
             Assert.AreEqual(musket.reloadTime, w.ReloadTotal, 0.0001f, "整匣装填 0.75 秒");
             Assert.IsFalse(w.CanFire, "空仓装填中不能开火");
         }
+
+        // ==================================================================
+        // 96. 所有关卡：最左 / 最右地面向关卡边界外延伸（关卡两端没有会掉下去的缺口），
+        //     推进关也有边界挡板，玩家不会因为太靠左或太靠右掉出地图
+        // ==================================================================
+        [Test]
+        public void AllLevels_OuterGroundExtendsBeyondBounds_NoEdgeGap()
+        {
+            List<LevelDef> defs = new List<LevelDef>(LevelDatabase.Levels);
+            defs.Add(LevelDatabase.CreateChallengeArena("高分挑战", 300f, 14));
+            defs.Add(LevelDatabase.CreateChallengeArena("生存模式", 9999f, 14));
+
+            foreach (LevelDef def in defs)
+            {
+                float leftMost = float.MaxValue;
+                float rightMost = float.MinValue;
+                foreach (PlatformSpec p in def.platforms)
+                {
+                    if (p.oneWay || p.breakable || p.height <= 5f) continue;   // 只看最下层实心地面
+                    leftMost = Mathf.Min(leftMost, p.x - p.width * 0.5f);
+                    rightMost = Mathf.Max(rightMost, p.x + p.width * 0.5f);
+                }
+                Assert.Less(leftMost, float.MaxValue, def.name + " 应有最下层地面");
+                Assert.LessOrEqual(leftMost, -2f, def.name + "：最左侧地面应向关卡左边界外延伸，不能留下会掉下去的缺口");
+                Assert.GreaterOrEqual(rightMost, def.width + 2f, def.name + "：最右侧地面应向关卡右边界外延伸，不能留下会掉下去的缺口");
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator AdvanceLevel_BoundaryWalls_KeepPlayerInside()
+        {
+            yield return Boot();
+            int idx = LevelDatabase.IndexOf(0, 1);   // 1-2 推进关
+            LevelDef def = LevelDatabase.Levels[idx];
+            // 推进关走到 finishX 就通关（finishX 在右边界内侧 1.5 格），测试右边界挡板时先把终点挪到边界外，
+            // 避免刚把角色放到右侧就触发通关；测试结束还原
+            float savedFinishX = def.finishX;
+            def.finishX = def.width + 10f;
+            try
+            {
+                _gm.StartLevel(idx);
+                yield return null;
+                Assert.AreEqual(LevelType.Advance, _gm.Level.Def.type);
+                _gm.Level.CancelPendingSpawns();          // 不刷怪，避免战区锁定影响边界测试
+                PlayerController p = PlayerController.Instance;
+                Rigidbody2D prb = p.GetComponent<Rigidbody2D>();
+
+                // 左边界：贴着左边缘一直往左推
+                p.transform.position = new Vector3(0.45f, 0.63f, 0f);
+                prb.SetVelocity(Vector2.zero);
+                float t0 = Time.time;
+                while (Time.time - t0 < 0.7f)
+                {
+                    p.Health.Heal(100f);
+                    prb.SetVelocity(new Vector2(-6f, prb.GetVelocity().y));
+                    yield return null;
+                }
+                Assert.Greater(p.transform.position.x, 0.2f, "推进关左侧应有边界挡板，玩家不能走出关卡左边界");
+                Assert.Greater(p.transform.position.y, -0.3f, "玩家不应从左侧掉下去");
+                Assert.IsFalse(p.Health.IsDead, "玩家不应因太靠左而死亡");
+                Assert.AreEqual(GameState.Playing, _gm.State, "玩家不应因掉出地图导致关卡失败");
+
+                // 右边界：贴着右边缘一直往右推
+                p.transform.position = new Vector3(def.width - 0.45f, 0.63f, 0f);
+                prb.SetVelocity(Vector2.zero);
+                float t1 = Time.time;
+                while (Time.time - t1 < 0.7f)
+                {
+                    p.Health.Heal(100f);
+                    prb.SetVelocity(new Vector2(6f, prb.GetVelocity().y));
+                    yield return null;
+                }
+                Assert.Less(p.transform.position.x, def.width - 0.2f, "推进关右侧应有边界挡板，玩家不能走出关卡右边界");
+                Assert.Greater(p.transform.position.y, -0.3f, "玩家不应从右侧掉下去");
+                Assert.IsFalse(p.Health.IsDead, "玩家不应因太靠右而死亡");
+                Assert.AreEqual(GameState.Playing, _gm.State, "玩家不应因掉出地图导致关卡失败");
+            }
+            finally
+            {
+                def.finishX = savedFinishX;
+            }
+        }
     }
 }
 

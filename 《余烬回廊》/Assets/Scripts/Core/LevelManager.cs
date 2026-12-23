@@ -178,8 +178,8 @@ namespace EmberCorridor
 
             BuildScenery(def, _root.transform);
             BuildPlatforms(def, _root.transform);
-            // 首领关 / 防守关 / 挑战竞技场：左右边界加不可见挡板，角色走不到会掉下去的地面边缘
-            if (def.type == LevelType.Climb || def.type == LevelType.Defend) BuildBoundaryWalls(def, _root.transform);
+            // 所有关卡（推进 / 防守 / 首领 / 挑战）：左右边界加不可见挡板，角色走不到会掉下去的地面边缘
+            BuildBoundaryWalls(def, _root.transform);
             SpawnPlayer(def.playerStart, _root.transform);
 
             // 先有玩家再生成敌人：敌人生成时会和玩家、其它敌人互相忽略物理碰撞
@@ -310,8 +310,8 @@ namespace EmberCorridor
         }
 
         /// <summary>
-        /// 首领关 / 防守关 / 挑战竞技场共用的左右边界挡板：不可见、不挂 GroundMarker（不影响地面判定 / 弹道 / 投掷落点），
-        /// 只把玩家、怪物和 Boss 挡在关卡范围内；配合向边界外延伸的地面（与首领竞技场），谁都不会从边缘掉出去。
+        /// 所有关卡（推进 / 防守 / 首领 / 挑战）共用的左右边界挡板：不可见、不挂 GroundMarker（不影响地面判定 / 弹道 / 投掷落点），
+        /// 只把玩家、怪物和 Boss 挡在关卡范围内；配合向边界外延伸的地面，谁都不会从关卡两端掉出去。
         /// </summary>
         private static void BuildBoundaryWalls(LevelDef def, Transform parent)
         {
