@@ -75,7 +75,12 @@ namespace EmberCorridor
         /// <summary>烟花炮伤害系数：路径命中的范围伤害与终点 / 提前爆炸伤害都按基础伤害的 50% 结算。</summary>
         public const float FireworkDamageMul = 0.5f;
         private const float FireworkFinalRadiusMul = 1.25f;   // 终点爆炸范围比基础溅射半径大 25%
+        /// <summary>攻击 6 件「连环爆」：终点爆炸后触发的小型二次爆炸（50% 伤害、60% 范围）。</summary>
+        public const float FireworkSecondaryDamageMul = 0.5f;
+        public const float FireworkSecondaryRadiusMul = 0.6f;
         private bool _fireworkBurn;              // 满级被动：灼烧命中的敌人（每秒 5% 最大生命，3 秒）
+        private float _fireworkPathRadiusMul = 1f;   // 攻击 4 件（烟花炮）：路径爆炸范围倍率
+        private bool _fireworkSecondary;         // 攻击 6 件（烟花炮）：「连环爆」终点爆炸后的二次爆炸
         private Vector2 _fwDir = Vector2.right;
         private float _fwRemaining;
         private float _fwTotalRange;
@@ -112,7 +117,7 @@ namespace EmberCorridor
         public static Projectile Launch(WeaponDef def, Vector2 origin, Vector2 dir, bool fromEnemy, float damageMul = 1f,
             bool ice = false, bool chain = false, BreakablePlatform ignorePlat = null,
             float splashMul = 1f, float explodeRadiusMul = 1f, bool pierce = false, bool stunSplash = false, bool doubleBomb = false,
-            bool fireworkBurn = false)
+            bool fireworkBurn = false, float fireworkPathRadiusMul = 1f, bool fireworkSecondary = false)
         {
             GameObject go = new GameObject(fromEnemy ? "EnemyProjectile" : ("Projectile_" + def.id));
             go.transform.position = new Vector3(origin.x, origin.y, 0f);
@@ -143,6 +148,8 @@ namespace EmberCorridor
             p._stunSplash = stunSplash;
             p._doubleBomb = doubleBomb;
             p._fireworkBurn = fireworkBurn;
+            p._fireworkPathRadiusMul = Mathf.Max(0.05f, fireworkPathRadiusMul);
+            p._fireworkSecondary = fireworkSecondary;
             if (def.kind == ProjectileKind.Firework)
             {
                 p._fwDir = dir.sqrMagnitude > 0.0001f ? dir.normalized : Vector2.right;
@@ -402,7 +409,7 @@ namespace EmberCorridor
                 if (e == null || !e.IsAlive || _fwHit.Contains(e)) continue;
                 _fwHitCount++;
                 stopPos = e.Center;   // 命中后停在该敌人的位置；下一帧从弹体位置继续遍历剩余弹道
-                FireworkBlast(e.Center, _splashRadius, false);
+                FireworkBlast(e.Center, _splashRadius * _fireworkPathRadiusMul, false);
                 if (_dead) return;
             }
             transform.position = new Vector3(stopPos.x, stopPos.y, 0f);
@@ -467,6 +474,12 @@ namespace EmberCorridor
             {
                 FlashEffect.Spawn(pos, radius * 1.15f, new Color(1f, 0.42f, 0.65f, 0.55f), 0.24f);
                 CameraFollow.Shake(0.24f, 0.12f);
+                // 攻击 6 件（烟花炮）「连环爆」：终点 / 提前爆炸后再触发一次小型二次爆炸（50% 伤害、60% 范围，0.4 秒后）
+                if (_fireworkSecondary)
+                {
+                    DelayedExplosion.Spawn(pos, radius * FireworkSecondaryRadiusMul,
+                        _damage * FireworkDamageMul * FireworkSecondaryDamageMul);
+                }
                 _fwExploded = true;
                 _dead = true;
                 Destroy(gameObject);

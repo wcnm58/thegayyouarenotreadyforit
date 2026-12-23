@@ -5,7 +5,8 @@ namespace EmberCorridor
 {
     /// <summary>
     /// 毒药法术的毒云：持续 5 秒，每 0.45 秒对范围内敌人造成 9 点伤害并施加移速 −35%。
-    /// 满级被动：毒伤随存在时间线性递增（结束时约 2 倍）；云内敌人造成的伤害 −40%。
+    /// 满级被动：毒伤随存在时间线性递增（结束时最高 1.6 倍）；云内敌人造成的伤害 −40%。
+    /// v4.7：同一时间只保留 1 团毒云——再次施放会替换掉旧毒云，毒伤不会因多团毒云重叠而独立叠加。
     /// </summary>
     public class PoisonCloud : MonoBehaviour
     {
@@ -15,17 +16,27 @@ namespace EmberCorridor
         public float Radius { get { return SpellDatabase.PoisonRadius; } }
         public float RemainingLife { get { return _life; } }
         public bool Maxed { get { return _maxed; } }
+        public float Age { get { return _age; } }
 
         private float _dmgMul = 1f;
         private bool _maxed;
         private float _age;
         private float _life;
         private float _tickTimer;
+        private bool _expired;
         private SpriteRenderer _sr;
         private Vector3 _baseScale;
 
         public static PoisonCloud Spawn(Vector2 center, float dmgMul, bool maxed)
         {
+            // 毒云不独立叠加：新毒云落地时先移除场上已有的毒云（最多同时存在 PoisonMaxClouds 团）
+            for (int i = All.Count - 1; i >= 0; i--)
+            {
+                PoisonCloud old = All[i];
+                if (old != null) old.Expire();
+            }
+            All.Clear();
+
             GameObject go = new GameObject("PoisonCloud");
             go.transform.position = new Vector3(center.x, center.y, 0f);
             if (LevelManager.Instance != null && LevelManager.Instance.RuntimeRoot != null)
@@ -45,6 +56,15 @@ namespace EmberCorridor
             return c;
         }
 
+        /// <summary>立即失效并销毁（被新毒云替换 / 关卡清理时调用），本帧起不再结算伤害。</summary>
+        public void Expire()
+        {
+            _expired = true;
+            _life = 0f;
+            All.Remove(this);
+            if (this != null && gameObject != null) Destroy(gameObject);
+        }
+
         private void OnEnable()
         {
             if (!All.Contains(this)) All.Add(this);
@@ -57,6 +77,7 @@ namespace EmberCorridor
 
         private void Update()
         {
+            if (_expired) return;
             float dt = Time.deltaTime;
             _age += dt;
             _life -= dt;
@@ -99,7 +120,13 @@ namespace EmberCorridor
         {
             for (int i = All.Count - 1; i >= 0; i--)
             {
-                if (All[i] != null) Destroy(All[i].gameObject);
+                PoisonCloud c = All[i];
+                if (c != null)
+                {
+                    c._expired = true;
+                    c._life = 0f;
+                    Destroy(c.gameObject);
+                }
             }
             All.Clear();
         }

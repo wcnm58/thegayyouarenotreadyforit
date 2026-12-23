@@ -102,7 +102,7 @@ namespace EmberCorridor
         public const float RusherInterval = 0.75f;
         public const float ShooterBaseHp = 46f;
         public const float ShooterBulletDamage = 12f;
-        public const float ShooterInterval = 1.35f;       // 原 1.9 秒 → 远程攻速加快
+        public const float ShooterInterval = 1.5f;        // v4.7：1.35 → 1.5 秒（仍快于旧版 1.9 秒）
         public const float FlyerBaseHp = 36f;
         public const float FlyerSpeed = 2.4f;
         public const float FlyerInterval = 1.5f;          // 飞行怪远程攻击间隔（同样快于旧版射手）
@@ -115,7 +115,7 @@ namespace EmberCorridor
         // ---- 飞行自爆兵（简单模式第三章 / 困难模式所有关卡）----
         public const float BomberBaseHp = 14f;           // 血量极低（基础一枪多即可打掉）
         public const float BomberSpeed = 4.8f;           // 移速快（快于冲锋兵 3.2）
-        public const float BomberFuseTime = 0.8f;        // 贴上玩家后停留的引信延迟（秒），期间可躲开
+        public const float BomberFuseTime = 0.9f;        // 贴上玩家后停留的引信延迟（秒），期间可躲开（v4.7：0.8 → 0.9）
         public const float BomberBlastRadius = 2.4f;     // 自爆范围半径（格）
         public const float BomberBlastDamage = 26f;      // 自爆伤害（玩家与附近怪物都受此伤害，吃关卡倍率）
         public const float SpeedVarianceMin = 0.90f;      // 同种怪移速波动下限（×0.90）
@@ -156,7 +156,7 @@ namespace EmberCorridor
         public const float FireworkBurnDuration = 3f;         // 灼烧持续时间（每 0.5 秒结算一次）
 
         // ---- 首领压制力强化 ----
-        public const float BossHitMaxHpBonus = 0.20f;       // 首领每次命中额外造成玩家最大生命 20% 的伤害
+        public const float BossHitMaxHpBonus = 0.15f;       // 首领每次命中额外造成玩家最大生命 15% 的伤害（v4.7：20% → 15%）
         public const int BossMinionCap = 8;                 // 同屏召唤小怪上限（原 4，翻倍）
         public const int BossSummonCount = 4;               // 第一章每次召唤 4 只（原 2，翻倍）
         public const int BossSummonCountLater = 6;          // 第二章及以后每次召唤 6 只（原 3，翻倍）
@@ -715,6 +715,7 @@ namespace EmberCorridor
         private void OnDisable()
         {
             All.Remove(this);
+            ClearStatusEffects();   // 离场（销毁 / 关卡切换）时清空状态效果
             if (_health != null) _health.OnDied -= HandleDied;
             if (Boss == this) Boss = null;
         }
@@ -767,6 +768,7 @@ namespace EmberCorridor
         {
             if (_dead) return;
             _dead = true;
+            ClearStatusEffects();   // 死亡时清空全部状态效果（灼烧 / 减速 / 冰冻 / 眩晕等），避免残留状态被后续逻辑读到
             if (IsBoss)
             {
                 ClearClones();
@@ -891,28 +893,53 @@ namespace EmberCorridor
             if (_weakTimer > 0f) _weakTimer -= dt;
             if (_barBreakTimer > 0f) _barBreakTimer -= dt;
 
-            // 灼烧持续伤害：每 0.5 秒结算一次，直接扣血（不走 OnDamageDealt，不会自我循环）
-            if (_burnTimer > 0f && _health != null && !_health.IsDead)
+            // 灼烧持续伤害：两套独立状态各自每 0.5 秒结算一次，直接扣血（不走 OnDamageDealt，不会自我循环）。
+            // 余烬灼烧（固定总伤害）与烟花炮百分比灼烧可同时存在，互不覆盖。
+            if (_health != null && !_health.IsDead)
             {
-                float step = Mathf.Min(dt, _burnTimer);
-                _burnTimer -= step;
-                _burnTickTimer -= step;
-                if (_burnTickTimer <= 0.0005f)   // 容忍浮点误差，保证持续结束的最后一跳不会漏掉
+                if (_burnTimer > 0f)
                 {
-                    float tick = _burnMaxHpPerSec > 0f
-                        ? _health.maxHp * _burnMaxHpPerSec * 0.5f
-                        : Mathf.Max(0f, _burnDps * 0.5f);
-                    // 保留帧超出的余量，让灼烧严格按每 0.5 秒结算（3 秒正好 6 跳，不会因帧长漂移吃掉最后一跳）
-                    _burnTickTimer += 0.5f;
-                    if (_burnTickTimer < 0f) _burnTickTimer = 0.5f;
-                    if (tick > 0f)
+                    float step = Mathf.Min(dt, _burnTimer);
+                    _burnTimer -= step;
+                    _burnTickTimer -= step;
+                    if (_burnTickTimer <= 0.0005f)   // 容忍浮点误差，保证持续结束的最后一跳不会漏掉
                     {
-                        DealRawDamage(tick);
-                        _flashTimer = Mathf.Max(_flashTimer, 0.05f);
-                        if (FloatingText.All.Count < 40)
-                            FloatingText.Spawn(Center + Vector2.up * (Height * 0.5f + 0.4f), "灼烧",
-                                new Color(1f, 0.58f, 0.26f, 0.9f), 0.65f);
+                        float tick = Mathf.Max(0f, _burnDps * 0.5f);
+                        // 保留帧超出的余量，让灼烧严格按每 0.5 秒结算（3 秒正好 6 跳，不会因帧长漂移吃掉最后一跳）
+                        _burnTickTimer += 0.5f;
+                        if (_burnTickTimer < 0f) _burnTickTimer = 0.5f;
+                        if (tick > 0f)
+                        {
+                            DealRawDamage(tick);
+                            _flashTimer = Mathf.Max(_flashTimer, 0.05f);
+                            if (FloatingText.All.Count < 40)
+                                FloatingText.Spawn(Center + Vector2.up * (Height * 0.5f + 0.4f), "灼烧",
+                                    new Color(1f, 0.58f, 0.26f, 0.9f), 0.65f);
+                        }
                     }
+                    if (_burnTimer <= 0f) { _burnTimer = 0f; _burnDps = 0f; _burnTickTimer = 0f; }
+                }
+
+                if (_fwBurnTimer > 0f)
+                {
+                    float step = Mathf.Min(dt, _fwBurnTimer);
+                    _fwBurnTimer -= step;
+                    _fwBurnTickTimer -= step;
+                    if (_fwBurnTickTimer <= 0.0005f)
+                    {
+                        float tick = _health.maxHp * _fwBurnMaxHpPerSec * 0.5f;
+                        _fwBurnTickTimer += 0.5f;
+                        if (_fwBurnTickTimer < 0f) _fwBurnTickTimer = 0.5f;
+                        if (tick > 0f && !_health.IsDead)
+                        {
+                            DealRawDamage(tick);
+                            _flashTimer = Mathf.Max(_flashTimer, 0.05f);
+                            if (FloatingText.All.Count < 40)
+                                FloatingText.Spawn(Center + Vector2.up * (Height * 0.5f + 0.4f), "灼烧",
+                                    new Color(1f, 0.58f, 0.26f, 0.9f), 0.65f);
+                        }
+                    }
+                    if (_fwBurnTimer <= 0f) { _fwBurnTimer = 0f; _fwBurnMaxHpPerSec = 0f; _fwBurnTickTimer = 0f; }
                 }
             }
         }

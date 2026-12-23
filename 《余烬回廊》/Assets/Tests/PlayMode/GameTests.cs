@@ -33,6 +33,7 @@ namespace EmberCorridor.Tests
             SaveSystem.DirectoryOverride = _testSaveDir;
             _hadLegacySave = PlayerPrefs.HasKey(SaveSystem.SaveKey);
             _savedLegacySave = _hadLegacySave ? PlayerPrefs.GetString(SaveSystem.SaveKey, "") : null;
+            SaveSystem.ResetWriteStats();
         }
 
         [TearDown]
@@ -51,6 +52,7 @@ namespace EmberCorridor.Tests
             PoisonCloud.ClearAll();
 
             // 还原存档环境：取消目录覆盖、删掉测试临时存档目录、还原旧版 PlayerPrefs 键
+            SaveSystem.ClearPending();
             SaveSystem.DirectoryOverride = null;
             try { if (Directory.Exists(_testSaveDir)) Directory.Delete(_testSaveDir, true); } catch { }
             if (_hadLegacySave) PlayerPrefs.SetString(SaveSystem.SaveKey, _savedLegacySave);
@@ -177,7 +179,7 @@ namespace EmberCorridor.Tests
             Assert.AreEqual(2, lo.Count(RuneCategory.Attack), "2 颗紫攻击符石（灼痕 + 连击）按大类计 2 件，白不计件");
             Assert.IsTrue(lo.Set2(RuneCategory.Attack), "同类紫+ 2 件即触发攻击 2 件套（无需同种）");
             Assert.IsFalse(lo.Set4(RuneCategory.Attack));
-            Assert.AreEqual((6.0f + 9.6f) / 100f + 0.08f, lo.DamageBonus, 0.0005f, "白 6.0% + 紫 9.6% + 攻击 2 件 8%");
+            Assert.AreEqual((6.0f + 9.6f * 0.7f) / 100f + 0.08f, lo.DamageBonus, 0.0005f, "白 6.0% + 紫灼痕 9.6% × 0.7（重复同种增伤递减）+ 攻击 2 件 8%");
             Assert.AreEqual(0.192f, lo.ExtraHitChance, 0.0005f, "紫连击 12% × 1.60 = 19.2%（2 件套为攻击套，不再叠加连击专属 2 件）");
             Assert.AreEqual(19.18f, RuneDatabase.ValueOf(RuneDatabase.DefOf("jiji"), (int)RuneRarity.Blue), 0.05f, "蓝急救 14 × 1.37 = 19.18");
 
@@ -190,7 +192,7 @@ namespace EmberCorridor.Tests
             Assert.AreEqual(3, lo.Count(RuneCategory.Attack), "3 颗紫攻击类（2 灼痕 + 1 连击）");
             Assert.IsTrue(lo.Set2(RuneCategory.Attack));
             Assert.IsFalse(lo.Set4(RuneCategory.Attack));
-            Assert.AreEqual((6.0f + 9.6f * 2f) / 100f + 0.08f, lo.DamageBonus, 0.0005f, "白 6.0% + 2 紫灼痕 + 攻击 2 件 8%");
+            Assert.AreEqual((6.0f + 9.6f * 0.7f + 9.6f * 0.49f) / 100f + 0.08f, lo.DamageBonus, 0.0005f, "白 6.0% + 2 紫灼痕（100% / 70% / 49% 递减）+ 攻击 2 件 8%");
 
             // 分解：只分解未镶嵌的白 / 绿 / 蓝；紫 + 不动
             m2.AddStone(new RuneStone("jiqu", (int)RuneRarity.White));
@@ -2284,8 +2286,8 @@ namespace EmberCorridor.Tests
                 Assert.LessOrEqual(ratio, 1.20f);
             }
             Assert.AreEqual(5, RuneDatabase.RarityNames.Length, "白 / 绿 / 蓝 / 紫 / 橙 五档");
-            Assert.AreEqual(14, RuneDatabase.Defs.Length, "10 种通用 + 4 种武器专属");
-            Assert.AreEqual(14, RuneDatabase.Count);
+            Assert.AreEqual(15, RuneDatabase.Defs.Length, "10 种通用 + 5 种武器专属（v4.7 新增烟花炮「焰爆」）");
+            Assert.AreEqual(15, RuneDatabase.Count);
 
             RuneDef z = RuneDatabase.DefOf("zhuohen");
             Assert.AreEqual(6.0f, RuneDatabase.ValueOf(z, 0), 0.001f);
@@ -2314,9 +2316,9 @@ namespace EmberCorridor.Tests
             Assert.AreEqual(1579, boss[3], 4, "Boss 关紫 ≈ 15.79%");
             Assert.AreEqual(1579, boss[4], 4, "Boss 关橙 ≈ 15.79%");
 
-            // 种类等概率：14 种
+            // 种类等概率：15 种
             Assert.AreEqual("zhuohen", RuneDatabase.RollStone(false, 0f, 0.0f).id);
-            Assert.AreEqual("baolie", RuneDatabase.RollStone(false, 0f, 0.999f).id);
+            Assert.AreEqual("yanbao", RuneDatabase.RollStone(false, 0f, 0.999f).id);
             Assert.AreEqual((int)RuneRarity.White, RuneDatabase.RollStone(false, 0.0f, 0.5f).rarity);
             Assert.AreEqual((int)RuneRarity.Orange, RuneDatabase.RollStone(true, 0.95f, 0.5f).rarity);
 
@@ -2353,7 +2355,7 @@ namespace EmberCorridor.Tests
             Assert.AreEqual(6, lo.Count(RuneCategory.Attack), "紫 + 橙同类混算件数");
             Assert.IsTrue(lo.Set2(RuneCategory.Attack) && lo.Set4(RuneCategory.Attack) && lo.Set6(RuneCategory.Attack),
                 "2 / 4 / 6 三档累进生效");
-            Assert.AreEqual((4 * 9.6f + 2 * 11.22f) / 100f + 0.08f, lo.DamageBonus, 0.002f, "攻击 2 件 +8%");
+            Assert.AreEqual((9.6f * (1f + 0.7f + 0.49f + 0.343f) + 11.22f * (0.2401f + 0.16807f)) / 100f + 0.08f, lo.DamageBonus, 0.002f, "同种灼痕递减叠加（第 2 颗起 ×0.7）+ 攻击 2 件 +8%");
             Assert.AreEqual(0.10f, lo.ExtraHitChance, 0.0005f, "攻击 4 件：额外一击概率 +10%");
             Assert.AreEqual(0.70f, lo.ExtraHitRatio, 0.0005f, "攻击 4 件：额外一击伤害比例 0.5 + 0.2");
             Assert.AreEqual(0f, lo.WeaponFireRateBonus, 0.0001f, "拿火枪时不吃弓箭射速强化");
@@ -2367,7 +2369,7 @@ namespace EmberCorridor.Tests
             RuneLoadout asMusket = meta.BuildLoadout(1);
             Assert.AreEqual(2, asMusket.Count(RuneCategory.Attack), "2 紫贯通按攻击类计 2 件");
             Assert.IsTrue(asMusket.Set2(RuneCategory.Attack));
-            Assert.AreEqual(2 * 0.128f, asMusket.WeaponDamageBonus, 0.001f, "2 紫贯通：12.8% × 2 武器增伤");
+            Assert.AreEqual(0.128f * 1.7f, asMusket.WeaponDamageBonus, 0.001f, "2 紫贯通：12.8% + 12.8% × 0.7（同种递减）= 21.76% 武器增伤");
             Assert.AreEqual(0.08f, asMusket.DamageBonus, 0.0005f, "贯通归攻击类：2 件即触发攻击 2 件套 +8%");
             RuneLoadout asBow = meta.BuildLoadout(0);
             Assert.AreEqual(0, asBow.Count(RuneCategory.Attack), "拿弓箭时贯通不计件");
@@ -2387,7 +2389,7 @@ namespace EmberCorridor.Tests
             Assert.IsFalse(mixedMusket.Set2(RuneCategory.Attack));
             Assert.AreEqual(0f, mixedMusket.WeaponDamageBonus, 0.0001f, "风语只对弓箭增伤");
 
-            // 4) 上限：吸血 8%、冷却缩减 45%、额外一击伤害 200%
+            // 4) 上限：吸血 8%、冷却缩减 45%、额外一击伤害 175%
             meta.stones.Clear();
             for (int i = 0; i < 6; i++) meta.AddStone(new RuneStone("jiqu", (int)RuneRarity.Orange, true));
             Assert.AreEqual(0.08f, meta.BuildLoadout(1).Lifesteal, 0.0001f, "吸血上限 8%");
@@ -2400,7 +2402,7 @@ namespace EmberCorridor.Tests
 
             meta.stones.Clear();
             for (int i = 0; i < 6; i++) meta.AddStone(new RuneStone("zhongji", (int)RuneRarity.Orange, true));
-            Assert.AreEqual(2.0f, meta.BuildLoadout(1).ExtraHitRatio, 0.0001f, "额外一击伤害比例上限 200%");
+            Assert.AreEqual(1.75f, meta.BuildLoadout(1).ExtraHitRatio, 0.0001f, "额外一击伤害比例上限 175%");
         }
 
         private static void UnlockAllStoneSlots(MetaProgress meta)
@@ -2526,7 +2528,8 @@ namespace EmberCorridor.Tests
             lo = RuneRuntime.Instance.Loadout;
             Assert.AreEqual(6, lo.Count(RuneCategory.Survival), "3 种生存符石各 2 紫混搭 = 生存类 6 件");
             Assert.IsTrue(lo.Set2(RuneCategory.Survival) && lo.Set4(RuneCategory.Survival) && lo.Set6(RuneCategory.Survival));
-            Assert.AreEqual(2 * 16f + 8f, lo.ShieldMax, 0.01f, "2 紫壁垒 16 × 2 + 生存 2 件 8 = 40");
+            Assert.AreEqual(2 * 16f + 8f, lo.ShieldMax, 0.01f, "2 紫壁垒 16 × 2 + 生存 2 件 8 = 40（词条合计）");
+            Assert.AreEqual(30f, RuneRuntime.Instance.EffectiveShieldMax, 0.01f, "v4.7 护盾总上限 = 最大生命 100 × 30% = 30");
             Assert.AreEqual(2 * 22.4f, lo.EmergencyHeal, 0.01f, "2 紫急救：22.4 × 2 = 44.8（奶量只来自词条）");
             Assert.AreEqual(2 * 0.4f + 0.3f, lo.RegenPerSec, 0.001f, "2 紫再生 0.4 × 2 + 生存 2 件 0.3 = 1.1/秒");
 
@@ -2545,15 +2548,17 @@ namespace EmberCorridor.Tests
             Assert.AreEqual(hpA + lo.RegenPerSec * 2f, p.Health.currentHp, 0.5f, "再生：脱战每秒回复 1.1 点，生存 4 件脱战 ×2 = 2.2 点/秒");
 
             // 护盾：先吸收伤害（生存 4 件：护盾存在时受伤 −10%），击破后才扣血
+            // v4.7：护盾总上限 = 最大生命 30%（100 → 30），词条合计 40 也会被压回 30
             p.Health.shield = lo.ShieldMax;
             yield return null;
+            Assert.AreEqual(30f, p.Health.shield, 0.01f, "护盾上限封顶为最大生命 30%（40 → 30）");
             Assert.AreEqual(0.10f, p.Health.damageReduction, 0.0001f, "生存 4 件：护盾存在时减伤 10%");
             float hpB = p.Health.currentHp;
             p.Health.TakeDamage(20f, 0f);
             Assert.AreEqual(hpB, p.Health.currentHp, 0.01f, "护盾应完全吸收 20 点伤害（减伤后 18 点）");
-            Assert.AreEqual(lo.ShieldMax - 18f, p.Health.shield, 0.6f, "20 × 0.9 = 18 由护盾吸收");
+            Assert.AreEqual(30f - 18f, p.Health.shield, 0.6f, "20 × 0.9 = 18 由护盾吸收");
             p.Health.TakeDamage(60f, 0f);
-            Assert.AreEqual(hpB - 32f, p.Health.currentHp, 0.01f, "60 × 0.9 = 54：护盾吸收剩余 22，32 点打到生命");
+            Assert.AreEqual(hpB - 42f, p.Health.currentHp, 0.01f, "60 × 0.9 = 54：护盾吸收剩余 12，42 点打到生命");
             Assert.Less(p.Health.shield, 0.01f, "护盾被击破");
 
             // ---------- 6 紫灼痕：攻击 6 件（2 件 +8% 伤害，4 件额外一击，6 件点燃：3 秒 30% 灼烧） ----------
@@ -2561,7 +2566,7 @@ namespace EmberCorridor.Tests
             SetStones(meta, Fill("zhuohen", 6), FillInt(3, 6));
             yield return null;
             lo = RuneRuntime.Instance.Loadout;
-            Assert.AreEqual(6 * 0.096f + 0.08f, lo.DamageBonus, 0.001f);
+            Assert.AreEqual(0.096f * (1f + 0.7f + 0.49f + 0.343f + 0.2401f + 0.16807f) + 0.08f, lo.DamageBonus, 0.001f, "6 紫灼痕递减叠加 + 攻击 2 件 8%");
             Assert.IsTrue(lo.Set4(RuneCategory.Attack) && lo.Set6(RuneCategory.Attack));
             Enemy burnTarget = Enemy.Spawn(EnemyKind.Shooter, new Vector2(14f, 0f));
             burnTarget.Health.Init(200f);
@@ -2999,8 +3004,8 @@ namespace EmberCorridor.Tests
                 Assert.IsFalse(string.IsNullOrEmpty(b.summary));
             }
 
-            // 符石图鉴：14 种符石齐全，列出 5 档稀有度的中间值与 ±10% 波动范围、套装效果
-            Assert.AreEqual(RuneDatabase.Count, CodexDatabase.Runes.Length, "符石图鉴应覆盖全部 14 种符石");
+            // 符石图鉴：15 种符石齐全，列出 5 档稀有度的中间值与 ±10% 波动范围、套装效果
+            Assert.AreEqual(RuneDatabase.Count, CodexDatabase.Runes.Length, "符石图鉴应覆盖全部 15 种符石");
             for (int i = 0; i < CodexDatabase.Runes.Length; i++)
             {
                 RuneDef def = RuneDatabase.Defs[i];
@@ -3050,7 +3055,7 @@ namespace EmberCorridor.Tests
                 Assert.IsTrue((int)d.category >= 0 && (int)d.category < RuneDatabase.CategoryCount, d.name + " 必须归属三大类之一");
                 perCat[(int)d.category]++;
             }
-            CollectionAssert.AreEqual(new[] { 7, 4, 3 }, perCat, "攻击类 7 种（含 4 种绑定武器）/ 生存类 4 种 / 功能类 3 种");
+            CollectionAssert.AreEqual(new[] { 8, 4, 3 }, perCat, "攻击类 8 种（含 5 种绑定武器，v4.7 新增焰爆）/ 生存类 4 种 / 功能类 3 种");
 
             // 2+2+2 跨种混搭：攻击 2（灼痕 + 连击）、生存 2（再生 + 壁垒）、功能 2（迅捷 + 回流）
             MetaProgress m = new MetaProgress();
@@ -3107,13 +3112,13 @@ namespace EmberCorridor.Tests
         // 45. 首领数值：单条血条 1060（3 条总血 3180 / 3625 / 4070）、接触 21.6、砸地 16.8、冲击波 26.4
         // ==================================================================
         [UnityTest]
-        public IEnumerator Boss_HpAndDamage_Plus20Percent()
+        public IEnumerator Boss_HpAndDamage_Plus15Percent()
         {
             Assert.AreEqual(1060f, Enemy.BossBaseHp, 0.01f, "首领单条血条 1060（总血约 3180）");
             Assert.AreEqual(21.6f, Enemy.BossBaseTouchDamage, 0.01f, "首领接触伤害 18 × 1.2 = 21.6");
             Assert.AreEqual(16.8f, Enemy.BossSlamDamage, 0.01f, "砸地伤害 14 × 1.2 = 16.8");
             Assert.AreEqual(26.4f, Enemy.BossBeamDamage, 0.01f, "蓄力冲击波伤害 22 × 1.2 = 26.4");
-            Assert.AreEqual(0.20f, Enemy.BossHitMaxHpBonus, 0.0001f, "首领命中额外造成玩家最大生命 20% 的伤害");
+            Assert.AreEqual(0.15f, Enemy.BossHitMaxHpBonus, 0.0001f, "首领命中额外造成玩家最大生命 15% 的伤害（v4.7：20% → 15%）");
 
             yield return Boot();
             _gm.StartLevel(LevelDatabase.IndexOf(0, 6));   // 1-7：章节倍率 1.00
@@ -3124,7 +3129,7 @@ namespace EmberCorridor.Tests
             Assert.AreEqual(1060f, boss.Health.maxHp, 0.01f, "首领单条血条应为 1060");
             Assert.AreEqual(1060f, boss.Health.currentHp, 0.01f);
 
-            // 贴到首领身边：等它近战前摇结束，玩家应受到 21.6 基础伤害 + 20% 最大生命（100 × 20% = 20） = 41.6
+            // 贴到首领身边：等它近战前摇结束，玩家应受到 21.6 基础伤害 + 15% 最大生命（100 × 15% = 15） = 36.6
             p.transform.position = new Vector3(boss.Center.x - 1.6f, 0.63f, 0f);
             float hp0 = p.Health.currentHp;
             float t0 = Time.time;
@@ -3134,7 +3139,7 @@ namespace EmberCorridor.Tests
             }
             float meleeExpected = Enemy.BossBaseTouchDamage + p.Health.maxHp * Enemy.BossHitMaxHpBonus;
             Assert.AreEqual(hp0 - meleeExpected, p.Health.currentHp, 0.05f,
-                "首领近战命中应造成 21.6 + 20% 最大生命 = 41.6 点伤害（实际 " + meleeExpected.ToString("0.0") + "）");
+                "首领近战命中应造成 21.6 + 15% 最大生命 = 36.6 点伤害（实际 " + meleeExpected.ToString("0.0") + "）");
         }
 
         // ==================================================================
@@ -3520,24 +3525,24 @@ namespace EmberCorridor.Tests
         }
 
         // ==================================================================
-        // 53. 首领压制强化配置：召唤小怪数量 / 上限翻倍，命中附加 20% 最大生命伤害
+        // 53. 首领压制强化配置：召唤小怪数量 / 上限翻倍，命中附加 15% 最大生命伤害（v4.7）
         // ==================================================================
         [Test]
         public void Boss_SummonDoubled_And_HitBonusConfig()
         {
-            Assert.AreEqual(0.20f, Enemy.BossHitMaxHpBonus, 0.0001f, "命中额外伤害 = 玩家最大生命的 20%");
+            Assert.AreEqual(0.15f, Enemy.BossHitMaxHpBonus, 0.0001f, "命中额外伤害 = 玩家最大生命的 15%（v4.7）");
             Assert.AreEqual(4, Enemy.BossSummonCount, "第一章每次召唤小怪 2 → 4 只");
             Assert.AreEqual(6, Enemy.BossSummonCountLater, "第二章及以后每次召唤小怪 3 → 6 只");
             Assert.AreEqual(8, Enemy.BossMinionCap, "同屏召唤小怪上限 4 → 8 只");
             Assert.AreEqual(Enemy.BossSummonCount * 2, Enemy.BossMinionCap, "同屏上限应能容纳翻倍后的第一章召唤量");
 
             // 附加伤害按玩家最大生命计算，与基础伤害合并为一次命中：
-            // 近战 21.6 + 20 = 41.6；砸地 16.8 + 20 = 36.8；冲击波 26.4 + 20 = 46.4；追踪激光 30 + 20 = 50
+            // 近战 21.6 + 15 = 36.6；砸地 16.8 + 15 = 31.8；冲击波 26.4 + 15 = 41.4；追踪激光 30 + 15 = 45
             const float maxHp = 100f;
-            Assert.AreEqual(41.6f, Enemy.BossBaseTouchDamage + maxHp * Enemy.BossHitMaxHpBonus, 0.01f);
-            Assert.AreEqual(36.8f, Enemy.BossSlamDamage + maxHp * Enemy.BossHitMaxHpBonus, 0.01f);
-            Assert.AreEqual(46.4f, Enemy.BossBeamDamage + maxHp * Enemy.BossHitMaxHpBonus, 0.01f);
-            Assert.AreEqual(50.0f, Enemy.BossAimLaserDamage + maxHp * Enemy.BossHitMaxHpBonus, 0.01f);
+            Assert.AreEqual(36.6f, Enemy.BossBaseTouchDamage + maxHp * Enemy.BossHitMaxHpBonus, 0.01f);
+            Assert.AreEqual(31.8f, Enemy.BossSlamDamage + maxHp * Enemy.BossHitMaxHpBonus, 0.01f);
+            Assert.AreEqual(41.4f, Enemy.BossBeamDamage + maxHp * Enemy.BossHitMaxHpBonus, 0.01f);
+            Assert.AreEqual(45.0f, Enemy.BossAimLaserDamage + maxHp * Enemy.BossHitMaxHpBonus, 0.01f);
         }
 
         // ==================================================================
@@ -3635,7 +3640,7 @@ namespace EmberCorridor.Tests
             meta.AddStone(new RuneStone("zhuohen", (int)RuneRarity.Purple, true, 1.10f));
             meta.AddStone(new RuneStone("zhuohen", (int)RuneRarity.Purple, true, 1.10f));
             RuneLoadout lo = meta.BuildLoadout(1);
-            Assert.AreEqual(2 * 0.1056f + 0.08f, lo.DamageBonus, 0.0005f, "伤害加成应按两颗符石各自的波动值相加");
+            Assert.AreEqual(0.1056f + 0.1056f * 0.7f + 0.08f, lo.DamageBonus, 0.0005f, "伤害加成按两颗符石各自的波动值结算，同种灼痕第 2 颗 ×0.7 递减");
 
             // 归一化：旧存档 valueMul = 0 → 中间值；越界倍率夹回 ±10%
             MetaProgress legacy = new MetaProgress();
@@ -4665,8 +4670,9 @@ namespace EmberCorridor.Tests
 
             // 远程攻速加快（旧版射手间隔 1.9 秒）
             Assert.Less(Enemy.ShooterInterval, 1.9f, "地面射手攻击间隔由 1.9 秒缩短");
-            Assert.Less(Enemy.FlyerInterval, 1.9f, "飞行怪攻击间隔同样快于旧版射手");
-            Assert.Less(Enemy.ShooterInterval, Enemy.FlyerInterval, "地面射手射速最快");
+            Assert.AreEqual(1.5f, Enemy.ShooterInterval, 0.0001f, "v4.7：地面射手攻击间隔 1.35 → 1.5 秒");
+            Assert.AreEqual(1.5f, Enemy.FlyerInterval, 0.0001f, "飞行怪攻击间隔 1.5 秒");
+            Assert.LessOrEqual(Enemy.ShooterInterval, Enemy.FlyerInterval, "地面射手射速不慢于飞行怪");
 
             // 同种怪移速有波动
             HashSet<float> speeds = new HashSet<float>();
@@ -6161,6 +6167,316 @@ namespace EmberCorridor.Tests
                 def.finishX = savedFinishX;
             }
         }
+
+        // ==================================================================
+        // 97. v4.7 存档：拾取资源只标脏（延迟批量保存），关键操作立即写盘
+        // ==================================================================
+        [UnityTest]
+        public IEnumerator SaveSystem_DeferredBatchSave_PickupsCoalesce_KeyActionsFlush()
+        {
+            yield return Boot();
+            SaveSystem.ResetWriteStats();
+
+            // 连续拾取：只标脏，不立即写盘
+            _gm.AddMaterials(5);
+            _gm.AddWeaponShards(2);
+            _gm.AddSpellShards(1);
+            _gm.AddMaterials(3);
+            Assert.AreEqual(0, SaveSystem.SaveWriteCount, "拾取资源不应每次都写盘");
+            Assert.IsTrue(SaveSystem.HasPendingSave, "拾取后应有待写脏数据");
+
+            // 延迟未到：不写盘
+            SaveSystem.Tick(Time.unscaledTime + 0.5f);
+            Assert.AreEqual(0, SaveSystem.SaveWriteCount, "未到延迟时间不写盘");
+
+            // 延迟到点：多次拾取合并为一次写盘
+            SaveSystem.Tick(Time.unscaledTime + SaveSystem.DeferredSaveDelay + 0.1f);
+            Assert.AreEqual(1, SaveSystem.SaveWriteCount, "延迟到点后合并为一次写盘");
+            Assert.IsFalse(SaveSystem.HasPendingSave, "写盘后清除待写标记");
+            Assert.AreEqual(8, SaveSystem.Load().materials, "批量写盘后强化石已落盘");
+            Assert.AreEqual(2, SaveSystem.Load().weaponShards, "武器碎片已落盘");
+            Assert.AreEqual(1, SaveSystem.Load().spellShards, "法术碎片已落盘");
+
+            // 强制保存点 1：购买升级立即写盘
+            _gm.Meta.weaponShards = 100;
+            _gm.Meta.materials = 1000;
+            int w1 = SaveSystem.SaveWriteCount;
+            Assert.IsTrue(_gm.UpgradeWeapon(0), "升级武器成功");
+            Assert.AreEqual(1, SaveSystem.SaveWriteCount - w1, "购买升级应立即保存");
+            Assert.IsFalse(SaveSystem.HasPendingSave, "立即保存后不残留待写标记");
+
+            // 强制保存点 2：装备更换立即写盘
+            _gm.RequestLevel(0);
+            yield return null;
+            Assert.AreEqual(GameState.Prepare, _gm.State);
+            int w2 = SaveSystem.SaveWriteCount;
+            Assert.IsTrue(_gm.TogglePrepWeapon(1), "准备界面切换武器栏位");
+            Assert.AreEqual(1, SaveSystem.SaveWriteCount - w2, "装备更换应立即保存");
+
+            // 强制保存点 3：返回主菜单时把未落盘的脏数据写掉
+            _gm.AddMaterials(7);
+            Assert.IsTrue(SaveSystem.HasPendingSave);
+            int w3 = SaveSystem.SaveWriteCount;
+            _gm.EnterMainMenu();
+            yield return null;
+            Assert.AreEqual(1, SaveSystem.SaveWriteCount - w3, "返回主菜单应立即落盘待写数据");
+            Assert.IsFalse(SaveSystem.HasPendingSave);
+            Assert.AreEqual(999, SaveSystem.Load().materials, "返回主菜单后最新资源已保存（1000 − 升级 8 + 拾取 7）");
+        }
+
+        // ==================================================================
+        // 98. v4.7 战斗状态：余烬灼烧与烟花炮百分比灼烧相互独立、可同时生效；死亡 / 离场清空状态
+        // ==================================================================
+        [UnityTest]
+        public IEnumerator EnemyStatus_BurnStatesIndependent_AndClearedOnDeath()
+        {
+            yield return Boot();
+            yield return StartCleanLevel(0);
+            Enemy e = Enemy.Spawn(EnemyKind.Shooter, new Vector2(14f, 0f));
+            e.Health.Init(1000f);
+            yield return null;
+
+            // 余烬灼烧：3 秒共 60（每秒 20 → 每 0.5 秒 10）
+            e.ApplyBurn(60f, 3f);
+            Assert.IsTrue(e.IsEmberBurning, "余烬灼烧生效");
+            Assert.IsFalse(e.IsFireworkBurning, "未施加烟花炮灼烧");
+            Assert.IsTrue(e.IsBurning, "任意一种灼烧生效时 IsBurning 为 true");
+
+            // 再施加烟花炮百分比灼烧（每秒 5% 最大生命 = 50 → 每 0.5 秒 25）：不得覆盖余烬灼烧
+            e.ApplyMaxHpBurn(Enemy.FireworkBurnMaxHpPerSec, Enemy.FireworkBurnDuration);
+            Assert.IsTrue(e.IsEmberBurning, "烟花炮灼烧不应覆盖余烬灼烧");
+            Assert.IsTrue(e.IsFireworkBurning, "烟花炮灼烧生效");
+            Assert.AreEqual(0.05f, e.BurnMaxHpPerSec, 0.0001f);
+
+            yield return new WaitForSeconds(0.62f);
+            float lost = 1000f - e.Health.currentHp;
+            Assert.Greater(lost, 34f, "两种灼烧应同时结算（余烬 10 + 烟花炮 25 = 35）");
+            Assert.Less(lost, 36.5f, "两种灼烧各只结算一跳");
+
+            // 再次施加余烬灼烧：不得清掉烟花炮灼烧
+            e.ApplyBurn(30f, 3f);
+            Assert.IsTrue(e.IsFireworkBurning, "余烬灼烧不应覆盖烟花炮灼烧");
+            Assert.IsTrue(e.IsEmberBurning);
+
+            // 减速 / 冰冻叠加规则：取更强 / 更久，不叠加倍率
+            e.ApplySlow(1f, 0.65f);
+            e.ApplySlow(2f, 0.5f);
+            Assert.AreEqual(0.5f, e.SlowFactor, 0.0001f, "减速取更强的一档");
+            Assert.AreEqual(2f, e.SlowRemaining, 0.02f, "减速取更长的剩余时间");
+            e.ApplyFreeze(1f);
+            e.ApplyFreeze(2f);
+            Assert.AreEqual(2f, e.FreezeRemaining, 0.03f, "冰冻取最长剩余时间");
+
+            // 离场（销毁）时状态清空
+            Enemy.DestroyAll();
+            yield return null;
+            Assert.IsFalse(e.IsBurning, "离场后灼烧状态应清空");
+            Assert.IsFalse(e.IsEmberBurning && e.IsFireworkBurning, "离场后两种灼烧都应清空");
+            Assert.IsFalse(e.IsFrozen, "离场后冰冻状态应清空");
+            Assert.IsFalse(e.IsSlowed, "离场后减速状态应清空");
+        }
+
+        // ==================================================================
+        // 99. v4.7 法术实体：岩土山最多 2 个（移除最早生成）、毒云只保留 1 团且满级 1.6 倍、
+        //     Boss 冰冻固定 0.9 秒、玩家死亡时清理法术实体
+        // ==================================================================
+        [UnityTest]
+        public IEnumerator Spells_RockMaxTwo_PoisonSingleCloud_Ramp16_BossFreeze_AndCleanupOnDeath()
+        {
+            yield return Boot();
+            yield return StartCleanLevel(0);
+
+            // ---- 岩土山：最多 2 个，第 3 个挤掉最早生成的 ----
+            RockWall r1 = RockWall.Spawn(new Vector2(10f, 1.2f), false, 1f);
+            yield return null;
+            RockWall r2 = RockWall.Spawn(new Vector2(12f, 1.2f), false, 1f);
+            yield return null;
+            RockWall r3 = RockWall.Spawn(new Vector2(14f, 1.2f), false, 1f);
+            yield return null;
+            Assert.AreEqual(2, SpellDatabase.RockMaxCount, "岩土山数量上限 2");
+            Assert.AreEqual(2, RockWall.All.Count, "同时最多存在 2 个岩土山");
+            Assert.IsFalse(RockWall.All.Contains(r1), "超出上限时应移除最早生成的岩土山");
+            Assert.IsTrue(RockWall.All.Contains(r2) && RockWall.All.Contains(r3), "保留较新的两个");
+            Assert.IsFalse(r1.TauntActive, "被移除的岩土山嘲讽立即失效");
+            Assert.AreEqual(r2, RockWall.FindTaunt(r2.Center, 1f), "剩余岩土山仍可嘲讽");
+            RockWall.ClearAll();
+            yield return null;
+
+            // ---- 毒云：同一时间只保留 1 团（新替换旧），满级增伤上限 1.6 倍 ----
+            Assert.AreEqual(1, SpellDatabase.PoisonMaxClouds);
+            Assert.AreEqual(1.6f, SpellDatabase.PoisonRampMaxMultiplier, 0.0001f, "毒药满级增伤上限 2 → 1.6 倍");
+            Enemy poisonTarget = Enemy.Spawn(EnemyKind.Shooter, new Vector2(14f, 0f));
+            poisonTarget.Health.Init(1000f);
+            poisonTarget.GetComponent<Rigidbody2D>().bodyType = RigidbodyType2D.Kinematic;
+            poisonTarget.transform.position = new Vector3(14f, 0.6f, 0f);
+            yield return null;
+            PoisonCloud c1 = PoisonCloud.Spawn(new Vector2(14f, 0.6f), 1f, true);
+            yield return null;
+            PoisonCloud c2 = PoisonCloud.Spawn(new Vector2(14f, 0.6f), 1f, true);
+            yield return null;
+            Assert.AreEqual(1, PoisonCloud.All.Count, "同时只保留 1 团毒云（毒伤不独立叠加）");
+            Assert.IsTrue(PoisonCloud.All.Contains(c2), "保留新毒云");
+            Assert.IsFalse(PoisonCloud.All.Contains(c1), "旧毒云被替换");
+            yield return new WaitForSeconds(5.2f);
+            float poisonDealt = 1000f - poisonTarget.Health.currentHp;
+            Assert.Greater(poisonDealt, 100f, "5 秒毒云应造成持续伤害");
+            Assert.Less(poisonDealt, 9f * 12f * 1.6f + 2f, "满级增伤不超过 1.6 倍（不会出现旧版 2 倍）");
+            PoisonCloud.ClearAll();
+            yield return null;
+
+            // ---- Boss 冰冻固定 0.9 秒，普通敌人仍为 2.6 秒 ----
+            Enemy boss = Enemy.Spawn(EnemyKind.Boss, new Vector2(34f, 0f));
+            Enemy normal = Enemy.Spawn(EnemyKind.Rusher, new Vector2(20f, 0f));
+            yield return null;
+            boss.ApplyFreeze(SpellDatabase.FrostFreezeDuration);
+            normal.ApplyFreeze(SpellDatabase.FrostFreezeDuration);
+            Assert.AreEqual(0.9f, boss.FreezeRemaining, 0.06f, "Boss 冰冻固定 0.9 秒");
+            Assert.AreEqual(2.6f, normal.FreezeRemaining, 0.06f, "普通敌人冰冻 2.6 秒");
+            Assert.Less(boss.FreezeRemaining, 1.0f, "Boss 不会被冰冻超过 1 秒");
+            Enemy.DestroyAll();
+            yield return null;
+
+            // ---- 玩家死亡：清理不应继续存在的法术实体 ----
+            RockWall.Spawn(new Vector2(10f, 1.2f), false, 1f);
+            PoisonCloud.Spawn(new Vector2(12f, 0.6f), 1f, false);
+            Iceberg.Spawn(new Vector2(14f, 0.1f), 1f, false);
+            yield return null;
+            Assert.Greater(RockWall.All.Count, 0);
+            Assert.Greater(PoisonCloud.All.Count, 0);
+            PlayerController p = PlayerController.Instance;
+            p.Health.Init(100f);
+            p.Health.Kill();
+            yield return null;
+            yield return null;
+            Assert.AreEqual(GameState.Result, _gm.State, "玩家死亡进入结算");
+            Assert.AreEqual(0, RockWall.All.Count, "玩家死亡后清理岩土山");
+            Assert.AreEqual(0, PoisonCloud.All.Count, "玩家死亡后清理毒云");
+            Assert.AreEqual(0, Iceberg.All.Count, "玩家死亡后清理冰山");
+        }
+
+        // ==================================================================
+        // 100. v4.7 符石与冷却：重复增伤符石递减、护盾上限 30%、击杀减冷却每秒上限、连锁收割次数限制、
+        //      烟花炮专属符石「焰爆」与攻击 4 / 6 件联动
+        // ==================================================================
+        [UnityTest]
+        public IEnumerator RuneRules_V47_DuplicateDecay_ShieldCap_KillCdrCap_ChainLimit_And_FireworkRune()
+        {
+            yield return Boot();
+            MetaProgress meta = _gm.Meta;
+            UnlockAllStoneSlots(meta);
+
+            // ---- 重复同种增伤符石递减：100% / 70% / 49% ----
+            meta.stones.Clear();
+            for (int i = 0; i < 3; i++) meta.AddStone(new RuneStone("zhuohen", (int)RuneRarity.Orange, true));
+            RuneLoadout lo = meta.BuildLoadout(1);
+            float z = RuneDatabase.StoneValue(new RuneStone("zhuohen", (int)RuneRarity.Orange));
+            float expect = (z * (1f + 0.7f + 0.49f)) / 100f + 0.08f;   // 含攻击 2 件 +8%
+            Assert.AreEqual(expect, lo.DamageBonus, 0.002f, "3 颗橙灼痕按 100% / 70% / 49% 递减叠加");
+            Assert.Less(lo.DamageBonus, (z * 3f) / 100f + 0.08f - 0.01f, "递减后明显低于线性相加");
+
+            // ---- 烟花炮专属符石「焰爆」 ----
+            Assert.AreEqual(4, RuneDatabase.DefOf("yanbao").weaponIndex, "焰爆绑定烟花炮（下标 4）");
+            Assert.AreEqual("焰爆", RuneDatabase.DefOf("yanbao").name);
+            meta.stones.Clear();
+            meta.AddStone(new RuneStone("yanbao", (int)RuneRarity.Purple, true));
+            Assert.AreEqual(0.128f, meta.BuildLoadout(4).WeaponDamageBonus, 0.001f, "紫焰爆：烟花炮伤害 +12.8%");
+            Assert.AreEqual(0f, meta.BuildLoadout(1).WeaponDamageBonus, 0.0001f, "拿火枪时焰爆不生效");
+            meta.stones.Clear();
+            for (int i = 0; i < 4; i++) meta.AddStone(new RuneStone("yanbao", (int)RuneRarity.Purple, true));
+            RuneLoadout fw4 = meta.BuildLoadout(4);
+            Assert.IsTrue(fw4.Set4(RuneCategory.Attack), "4 紫焰爆 = 攻击 4 件");
+            Assert.AreEqual(0.15f, fw4.WeaponFireworkBlastBonus, 0.0001f, "攻击 4 件（烟花炮）：路径爆炸范围 +15%");
+            Assert.AreEqual(0f, meta.BuildLoadout(1).WeaponFireworkBlastBonus, 0.0001f, "其它武器不吃烟花炮 4 件强化");
+            for (int i = 0; i < 2; i++) meta.AddStone(new RuneStone("yanbao", (int)RuneRarity.Purple, true));
+            RuneLoadout fw6 = meta.BuildLoadout(4);
+            Assert.IsTrue(fw6.Set6(RuneCategory.Attack), "6 紫焰爆 = 攻击 6 件");
+
+            // ---- 击杀减冷却：每秒返还上限 2.0 秒、连锁收割最多额外触发 2 次 ----
+            Assert.AreEqual(2.0f, RuneRuntime.KillCdrPerSecondCap, 0.0001f);
+            Assert.AreEqual(2, RuneRuntime.ChainKillMaxExtra);
+            SetStones(meta, Fill("shouge", 6), FillInt(3, 6));
+            yield return StartCleanLevel(0);
+            RuneRuntime rr = RuneRuntime.Instance;
+            Assert.IsTrue(rr.Loadout.Set6(RuneCategory.Utility));
+            SpellCaster caster = SelectSpell(SpellId.Fireball);
+            caster.ResetCooldowns();
+            // 6 件功能套带「回响施法」：先消耗掉这次免费施法，再测下一次进入冷却的施法
+            Assert.IsTrue(caster.TryCast(new Vector2(10f, 1f)));
+            Assert.AreEqual(0f, caster.CooldownRemaining(caster.CurrentIndex), 0.001f, "回响施法：首次施法免冷却");
+            yield return null;
+            Assert.IsTrue(caster.TryCast(new Vector2(10f, 1f)));
+            float cd0 = caster.CooldownRemaining(caster.CurrentIndex);
+            Assert.AreEqual(2.0f, cd0, 0.03f, "第二次施法正常进入冷却（火球 2.5 × (1 − 功能 2 件 5% − 功能 4 件 15%) = 2.0 秒）");
+            for (int i = 0; i < 4; i++)
+            {
+                Enemy v = Enemy.Spawn(EnemyKind.Shooter, new Vector2(16f + i * 0.6f, 0f));
+                yield return null;
+                v.Health.Kill();
+                yield return null;
+            }
+            float reduced = cd0 - caster.CooldownRemaining(caster.CurrentIndex);
+            Assert.LessOrEqual(reduced, RuneRuntime.KillCdrPerSecondCap + 0.05f, "1 秒内击杀类减冷却合计不超过 2 秒");
+            Assert.AreEqual(RuneRuntime.KillCdrPerSecondCap, reduced, 0.05f, "连续击杀 4 只仍只返还 2 秒冷却");
+            Enemy.DestroyAll();
+            yield return null;
+
+            // ---- 护盾上限 30% 最大生命（200 血 → 60 上限） ----
+            SetStones(meta, new[] { "bilei", "bilei", "bilei", "bilei" }, FillInt(3, 4));
+            yield return null;
+            PlayerController p = PlayerController.Instance;
+            p.Health.Init(200f);
+            p.Health.shield = 999f;
+            yield return null;
+            Assert.AreEqual(60f, p.Health.shield, 0.05f, "护盾总上限 = 最大生命 200 × 30% = 60");
+            Assert.AreEqual(60f, rr.EffectiveShieldMax, 0.05f);
+        }
+
+        // ==================================================================
+        // 101. v4.7 数值口径：玩家移速 / 冲刺无敌、射手间隔、自爆引信、Boss 附加 15%、
+        //      烟花炮攻击 6 件「连环爆」二次爆炸
+        // ==================================================================
+        [UnityTest]
+        public IEnumerator V47_NumericTuning_And_FireworkSecondaryBlast()
+        {
+            yield return Boot();
+            yield return StartCleanLevel(0);
+            PlayerController p = PlayerController.Instance;
+            Assert.AreEqual(7.5f, p.moveSpeed, 0.0001f, "基础移速保留 7.5");
+            Assert.AreEqual(0.75f, p.shootingMoveMultiplier, 0.0001f, "射击移速倍率 0.70 → 0.75");
+            Assert.AreEqual(0.82f, p.backpedalMultiplier, 0.0001f, "反向移动倍率 0.78 → 0.82");
+            Assert.AreEqual(0.16f, p.dashInvulnerability, 0.0001f, "冲刺无敌 0.15 → 0.16 秒");
+            Assert.AreEqual(0.16f, p.dashDuration, 0.0001f, "冲刺持续 0.16 秒");
+            Assert.AreEqual(0.45f, p.dashCooldown, 0.0001f, "冲刺冷却 0.45 秒");
+            Assert.AreEqual(13.8f, p.jumpSpeed, 0.0001f, "跳跃速度保留 13.8");
+            Assert.AreEqual(0.10f, p.coyoteTime, 0.0001f, "土狼时间保留 0.10 秒");
+            Assert.AreEqual(0.12f, p.jumpBufferTime, 0.0001f, "跳跃输入缓冲保留 0.12 秒");
+            Assert.AreEqual(1.5f, Enemy.ShooterInterval, 0.0001f, "射手攻击间隔 1.35 → 1.5 秒");
+            Assert.AreEqual(0.9f, Enemy.BomberFuseTime, 0.0001f, "自爆兵引信 0.8 → 0.9 秒");
+            Assert.AreEqual(0.15f, Enemy.BossHitMaxHpBonus, 0.0001f, "Boss 最大生命附加伤害 20% → 15%");
+
+            // ---- 烟花炮攻击 6 件「连环爆」：终点爆炸后再触发一次小型二次爆炸（50% 伤害、60% 范围） ----
+            Enemy.DestroyAll();
+            yield return null;
+            WeaponDef fw = WeaponDatabase.Guns[4];
+            float dmg = fw.damage * Projectile.FireworkDamageMul;   // 22
+            Vector2 origin = new Vector2(6f, 0.6f);
+            Enemy t1 = PinShooter(new Vector2(origin.x + 5f, 0.6f), 1000f);
+            yield return null;
+            Projectile.Launch(fw, origin, Vector2.right, false, 1f,
+                false, false, null, 1f, 1f, false, false, false, false, 1f, true);   // 倒数第二项路径范围 1.0，最后一项 = 连环爆
+            yield return new WaitForSeconds(1.2f);
+            float expected = 1000f - dmg - dmg * Projectile.FireworkSecondaryDamageMul;
+            Assert.AreEqual(expected, t1.Health.currentHp, 0.6f, "终点爆炸 22 + 二次爆炸 11 = 33 伤害");
+
+            // 对照：不开连环爆时只有终点爆炸 22
+            Enemy.DestroyAll();
+            yield return null;
+            Enemy t2 = PinShooter(new Vector2(origin.x + 5f, 0.6f), 1000f);
+            yield return null;
+            Projectile.Launch(fw, origin, Vector2.right, false, 1f,
+                false, false, null, 1f, 1f, false, false, false, false, 1f, false);
+            yield return new WaitForSeconds(1.2f);
+            Assert.AreEqual(1000f - dmg, t2.Health.currentHp, 0.6f, "未开连环爆时只结算终点爆炸");
+        }
     }
 }
-

@@ -91,8 +91,17 @@ namespace EmberCorridor
             if (Instance == this) Instance = null;
         }
 
+        private void OnApplicationQuit()
+        {
+            // 退出游戏前把尚未落盘的脏数据写掉，避免丢失最后几秒的拾取
+            SaveSystem.FlushPending();
+        }
+
         private void Update()
         {
+            // 延迟批量保存：拾取资源等高频操作只标脏，超过 DeferredSaveDelay 秒后统一落盘
+            SaveSystem.Tick(Time.unscaledTime);
+
             if (State == GameState.Playing)
             {
                 // Esc：暂停 / 继续（暂停时 timeScale = 0，输入与计时全部停住）
@@ -157,6 +166,8 @@ namespace EmberCorridor
         // ------------------------------------------------------------------
         private void EnterMenuLike(GameState state)
         {
+            // 返回主界面 / 切换菜单前，把尚未落盘的脏数据立即写掉
+            SaveSystem.FlushPending();
             Paused = false;
             Time.timeScale = 1f;
             if (Level != null) Level.Clear();
@@ -226,7 +237,7 @@ namespace EmberCorridor
         {
             if (Meta == null) return false;
             bool on = Meta.ToggleHardMode();
-            SaveSystem.Save(Meta);
+            SaveSystem.Flush(Meta);
             return on;
         }
 
@@ -306,7 +317,7 @@ namespace EmberCorridor
         {
             if (State != GameState.Prepare) return false;
             bool changed = Meta.ToggleWeaponLoadout(weaponId);
-            if (changed) SaveSystem.Save(Meta);
+            if (changed) SaveSystem.Flush(Meta);
             return changed;
         }
 
@@ -315,7 +326,7 @@ namespace EmberCorridor
         {
             if (State != GameState.Prepare) return false;
             bool changed = Meta.ToggleSpellLoadout(spellId);
-            if (changed) SaveSystem.Save(Meta);
+            if (changed) SaveSystem.Flush(Meta);
             return changed;
         }
 
@@ -324,7 +335,7 @@ namespace EmberCorridor
         {
             if (State != GameState.Prepare) return false;
             bool changed = Meta.ToggleEquip(index);
-            if (changed) SaveSystem.Save(Meta);
+            if (changed) SaveSystem.Flush(Meta);
             return changed;
         }
 
@@ -472,6 +483,9 @@ namespace EmberCorridor
             // 再生符石 6 件「浴火」：每关首次死亡时以 35% 生命复活（竞速 / 挑战同样生效）
             if (RuneRuntime.Instance != null && RuneRuntime.Instance.TryRevive()) return;
 
+            // 玩家死亡：清理不应继续存在的法术实体（岩土山 / 毒云 / 冰山 / 法术瓶 / 待结算火球）
+            if (Spells != null) Spells.Clear();
+
             if (Mode == GameMode.HighScore || Mode == GameMode.Survival)
             {
                 RecordChallengeResult(false);
@@ -523,7 +537,7 @@ namespace EmberCorridor
             LastResultWon = won;
             Cursor.visible = true;
             Time.timeScale = 0f;   // 定格画面，HUD 用 OnGUI 仍可交互
-            SaveSystem.Save(Meta);
+            SaveSystem.Flush(Meta);
         }
 
         // ------------------------------------------------------------------
@@ -625,7 +639,7 @@ namespace EmberCorridor
             if (amount <= 0) return;
             Meta.materials += amount;
             if (State == GameState.Playing) RunMaterials += amount;
-            SaveSystem.Save(Meta);
+            SaveSystem.MarkDirty(Meta);   // 高频拾取：只标脏，稍后批量写盘
         }
 
         public void AddWeaponShards(int amount)
@@ -635,7 +649,7 @@ namespace EmberCorridor
             if (State == GameState.Playing) RunWeaponShards += amount;
             Vector2 pos = PlayerPos() + Vector2.up * 1.15f;
             FloatingText.Spawn(pos, "武器碎片 +" + amount, new Color(0.98f, 0.62f, 0.42f, 1f), 0.9f);
-            SaveSystem.Save(Meta);
+            SaveSystem.MarkDirty(Meta);   // 高频拾取：只标脏，稍后批量写盘
         }
 
         public void AddSpellShards(int amount)
@@ -645,7 +659,7 @@ namespace EmberCorridor
             if (State == GameState.Playing) RunSpellShards += amount;
             Vector2 pos = PlayerPos() + Vector2.up * 1.15f;
             FloatingText.Spawn(pos, "法术碎片 +" + amount, new Color(0.52f, 0.80f, 1f, 1f), 0.9f);
-            SaveSystem.Save(Meta);
+            SaveSystem.MarkDirty(Meta);   // 高频拾取：只标脏，稍后批量写盘
         }
 
         /// <summary>拾取一颗符石：进背包（背包无上限，需要回营地镶嵌）。</summary>
@@ -659,7 +673,7 @@ namespace EmberCorridor
                 string label = def != null ? RuneUtil.StoneName(stone) : stone.id;
                 FloatingText.Spawn(pos, "获得 " + label, RuneUtil.LightColor(stone.RarityIndex), 0.95f);
             }
-            SaveSystem.Save(Meta);
+            SaveSystem.MarkDirty(Meta);   // 高频拾取：只标脏，稍后批量写盘
         }
 
         private static Vector2 PlayerPos()
@@ -673,35 +687,35 @@ namespace EmberCorridor
         public bool UnlockWeapon(int weaponId)
         {
             if (!Meta.TryUnlockWeapon(weaponId)) return false;
-            SaveSystem.Save(Meta);
+            SaveSystem.Flush(Meta);
             return true;
         }
 
         public bool UpgradeWeapon(int weaponId)
         {
             if (!Meta.TryUpgradeWeapon(weaponId)) return false;
-            SaveSystem.Save(Meta);
+            SaveSystem.Flush(Meta);
             return true;
         }
 
         public bool UnlockSpell(int spellId)
         {
             if (!Meta.TryUnlockSpell(spellId)) return false;
-            SaveSystem.Save(Meta);
+            SaveSystem.Flush(Meta);
             return true;
         }
 
         public bool UpgradeSpell(int spellId)
         {
             if (!Meta.TryUpgradeSpell(spellId)) return false;
-            SaveSystem.Save(Meta);
+            SaveSystem.Flush(Meta);
             return true;
         }
 
         public bool UpgradeTalent(TalentId id)
         {
             if (!Meta.TryUpgradeTalent(id)) return false;
-            SaveSystem.Save(Meta);
+            SaveSystem.Flush(Meta);
             return true;
         }
 
@@ -709,7 +723,7 @@ namespace EmberCorridor
         public bool ToggleEquipStone(int index)
         {
             if (!Meta.ToggleEquip(index)) return false;
-            SaveSystem.Save(Meta);
+            SaveSystem.Flush(Meta);
             return true;
         }
 
@@ -717,7 +731,7 @@ namespace EmberCorridor
         public int SalvageBasicStones()
         {
             int gained = Meta.SalvageBasicStones();
-            if (gained > 0) SaveSystem.Save(Meta);
+            if (gained > 0) SaveSystem.Flush(Meta);
             return gained;
         }
 
@@ -725,7 +739,7 @@ namespace EmberCorridor
         public int SalvageRareStones(ICollection<RuneStone> selected)
         {
             int gained = Meta.SalvageRareStones(selected);
-            if (gained > 0) SaveSystem.Save(Meta);
+            if (gained > 0) SaveSystem.Flush(Meta);
             return gained;
         }
 
@@ -733,7 +747,7 @@ namespace EmberCorridor
         {
             SaveSystem.Delete();
             Meta = new MetaProgress();
-            SaveSystem.Save(Meta);
+            SaveSystem.Flush(Meta);
             EnterHub();
         }
     }

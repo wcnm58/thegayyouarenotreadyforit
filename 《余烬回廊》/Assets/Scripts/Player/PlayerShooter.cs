@@ -286,8 +286,11 @@ namespace EmberCorridor
 
             // 烟花炮满级被动：灼烧命中的敌人（每秒 5% 最大生命，持续 3 秒）
             bool fireworkBurn = def.kind == ProjectileKind.Firework && maxedPassive;
+            // v4.7 烟花炮专属符石联动：攻击 4 件路径爆炸范围 +15%；攻击 6 件「连环爆」终点爆炸后再触发一次小型二次爆炸
+            float fwPathRadiusMul = 1f + (lo != null && weaponId == 4 ? lo.WeaponFireworkBlastBonus : 0f);
+            bool fwSecondary = lo != null && weaponId == 4 && lo.Set6(RuneCategory.Attack);
             Projectile.Launch(def, origin, dir, false, dmgMul * (1f + bonus), false, false, standingOn,
-                splashMul, 1f, pierce, stunSplash, false, fireworkBurn);
+                splashMul, 1f, pierce, stunSplash, false, fireworkBurn, fwPathRadiusMul, fwSecondary);
 
             // 攻击 6 件终极效果（弓箭）：「箭雨」——每第 5 发箭额外射出 2 支散射箭（各 60% 伤害）
             if (weaponId == 0 && runes != null && runes.OnBowShot())

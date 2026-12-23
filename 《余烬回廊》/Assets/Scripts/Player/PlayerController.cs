@@ -6,8 +6,8 @@ namespace EmberCorridor
     /// <summary>
     /// 玩家移动控制：左右移动、跳跃、冲刺。
     /// - 跳跃：单段跳 + 土狼时间（走出平台边缘后仍可跳）+ 输入缓冲 + 可变跳高（提前松手跳得低）
-    /// - 冲刺：地面一次 / 空中一次，落地重置；起手 0.15 秒无敌帧
-    /// - 射击时移速 −30%；朝面朝反方向移动时再 ×0.78
+    /// - 冲刺：地面一次 / 空中一次，落地重置；起手 0.16 秒无敌帧
+    /// - 射击时移速 ×0.75；朝面朝反方向移动时再 ×0.82（v4.7：原 −30% / ×0.78）
     /// 瞄准与开火在 PlayerShooter，法术在 SpellCaster，血量在 Health。
     ///
     /// 已修掉的常见坑：
@@ -24,8 +24,8 @@ namespace EmberCorridor
 
         [Header("移动")]
         public float moveSpeed = 7.5f;
-        public float backpedalMultiplier = 0.78f;
-        public float shootingMoveMultiplier = 0.70f;
+        public float backpedalMultiplier = 0.82f;
+        public float shootingMoveMultiplier = 0.75f;
         public float gravityScale = 3.2f;
 
         [Header("跳跃")]
@@ -38,7 +38,7 @@ namespace EmberCorridor
         public float dashSpeed = 22f;
         public float dashDuration = 0.16f;
         public float dashCooldown = 0.45f;
-        public float dashInvulnerability = 0.15f;
+        public float dashInvulnerability = 0.16f;
 
         // ---- 对外状态 ----
         public int Facing { get; set; }
@@ -350,6 +350,32 @@ namespace EmberCorridor
         }
 
         /// <summary>
+        /// 清掉玩家的临时战斗状态（冲刺 / 击退 / 减速 / 土狼时间 / 跳跃缓冲 / 单向平台忽略），
+        /// 复活、场景切换时调用，避免带着残留状态进入下一段战斗。
+        /// </summary>
+        public void ClearCombatStatuses()
+        {
+            _dashTimer = 0f;
+            _knockTimer = 0f;
+            _knockVel = Vector2.zero;
+            _slowTimer = 0f;
+            _slowFactor = 1f;
+            _coyoteTimer = 0f;
+            _jumpBufferTimer = 0f;
+            _groundDashReady = true;
+            _airDashReady = true;
+            if (BoxCollider != null)
+            {
+                foreach (Collider2D c in _ignoredOneWay)
+                {
+                    if (c != null) Physics2D.IgnoreCollision(BoxCollider, c, false);
+                }
+            }
+            _ignoredOneWay.Clear();
+            if (_rb != null) _rb.gravityScale = gravityScale;
+        }
+
+        /// <summary>
         /// 浴火复活（掉出地图 / 跌到死亡线以下时）：把角色拉回最近一次站稳的实心地面位置（没有则回出生点），
         /// 并清零刚体速度与临时移动状态（冲刺 / 击退 / 减速），避免复活后仍停在死亡线下方被下一帧再次处决。
         /// 返回 true 表示已成功拉回安全位置。
@@ -362,27 +388,8 @@ namespace EmberCorridor
             if (target.y <= LevelManager.FallDeathY + 0.5f) target = _spawnPosition;   // 兜底：出生点
             if (target.y <= LevelManager.FallDeathY + 0.5f) return false;
 
-            _dashTimer = 0f;
-            _knockTimer = 0f;
-            _knockVel = Vector2.zero;
-            _slowTimer = 0f;
-            _slowFactor = 1f;
-            _coyoteTimer = 0f;
-            _jumpBufferTimer = 0f;
-            _groundDashReady = true;
-            _airDashReady = true;
+            ClearCombatStatuses();
 
-            // 恢复所有被忽略的单向平台碰撞，下一帧 UpdateOneWayCollisions 会按新位置重新判定
-            if (BoxCollider != null)
-            {
-                foreach (Collider2D c in _ignoredOneWay)
-                {
-                    if (c != null) Physics2D.IgnoreCollision(BoxCollider, c, false);
-                }
-            }
-            _ignoredOneWay.Clear();
-
-            _rb.gravityScale = gravityScale;
             _rb.SetVelocity(Vector2.zero);
             _rb.position = new Vector2(target.x, target.y);
             transform.position = new Vector3(target.x, target.y, transform.position.z);

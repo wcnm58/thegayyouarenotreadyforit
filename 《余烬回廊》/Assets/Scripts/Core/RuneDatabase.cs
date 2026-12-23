@@ -80,8 +80,9 @@ namespace EmberCorridor
         public const int Guantong = 11; // 武器：火枪
         public const int Zhenbao = 12;  // 武器：火炮
         public const int Baolie = 13;   // 武器：炸药
+        public const int Yanbao = 14;   // 武器：烟花炮（v4.7 新增）
 
-        public const int Count = 14;
+        public const int Count = 15;
         public const int BaseSlots = 3;
         public const int MaxSlots = 6;
         /// <summary>每颗符石可分解的强化石（按稀有度）。</summary>
@@ -100,7 +101,7 @@ namespace EmberCorridor
         public static readonly string[] RarityNames = { "白", "绿", "蓝", "紫", "橙" };
         public static readonly string[] RarityFullNames = { "普通", "精良", "稀有", "史诗", "传说" };
         public static readonly string[] CategoryNames = { "攻击", "生存", "功能" };
-        public static readonly string[] WeaponNames = { "弓箭", "火枪", "火炮", "炸药" };
+        public static readonly string[] WeaponNames = { "弓箭", "火枪", "火炮", "炸药", "烟花炮" };
 
         // ---- 大类套装（紫+ 同类符石 2 / 4 / 6 件累进，任意同类符石混搭均计件）----
         public const int CategoryCount = 3;
@@ -110,8 +111,8 @@ namespace EmberCorridor
         public static readonly string[] AttackSet =
         {
             "全部伤害 +8%",
-            "额外一击概率 +10%、额外一击伤害比例 +20%；当前武器强化：弓箭射速 +15% / 火枪弹匣 +2、装填 −15% / 火炮溅射 +25% / 炸药范围 +25%",
-            "余烬灼烧（3 秒内额外造成该次伤害 30%）；当前武器终极效果：弓箭「箭雨」/ 火枪「贯穿」/ 火炮「震荡」/ 炸药「二次爆破」"
+            "额外一击概率 +10%、额外一击伤害比例 +20%；当前武器强化：弓箭射速 +15% / 火枪弹匣 +2、装填 −15% / 火炮溅射 +25% / 炸药范围 +25% / 烟花炮路径爆炸范围 +15%",
+            "余烬灼烧（3 秒内额外造成该次伤害 30%）；当前武器终极效果：弓箭「箭雨」/ 火枪「贯穿」/ 火炮「震荡」/ 炸药「二次爆破」/ 烟花炮「连环爆」（终点爆炸后触发一次小型二次爆炸）"
         };
 
         /// <summary>生存套装：2 / 4 / 6 件。</summary>
@@ -161,7 +162,7 @@ namespace EmberCorridor
 
         private static RuneDef[] BuildDefs()
         {
-            // 14 种符石统一归入攻击 / 生存 / 功能三类；绑定武器的 4 种（风语 / 贯通 / 震爆 / 爆裂）归入攻击类，
+            // 14 种通用 / 武器专属符石 + v4.7 新增烟花炮专属「焰爆」；绑定武器的 5 种（风语 / 贯通 / 震爆 / 爆裂 / 焰爆）归入攻击类，
             // 只在使用对应武器时生效并计入攻击类件数。套装效果定义在上方 AttackSet / SurvivalSet / UtilitySet。
             return new[]
             {
@@ -234,6 +235,11 @@ namespace EmberCorridor
                 {
                     id = "baolie", name = "爆裂", category = RuneCategory.Attack, weaponIndex = 3,
                     statText = "炸药伤害提高", baseValue = 8.0f, valueKind = "pctSigned"
+                },
+                new RuneDef
+                {
+                    id = "yanbao", name = "焰爆", category = RuneCategory.Attack, weaponIndex = 4,
+                    statText = "烟花炮伤害提高", baseValue = 8.0f, valueKind = "pctSigned"
                 }
             };
         }
@@ -472,6 +478,27 @@ namespace EmberCorridor
         public float WeaponReloadMul = 1f; // 攻击 4 件：当前为火枪时装填时间倍率
         public float WeaponSplashBonus;    // 攻击 4 件：当前为火炮时溅射范围提高
         public float WeaponRadiusBonus;    // 攻击 4 件：当前为炸药时爆炸范围提高
+        public float WeaponFireworkBlastBonus; // 攻击 4 件：当前为烟花炮时路径爆炸范围提高（v4.7）
+
+        /// <summary>额外一击伤害比例上限（v4.7：200% → 175%）。</summary>
+        public const float MaxExtraHitRatio = 1.75f;
+        /// <summary>重复装备同种增伤符石时，第 2 颗起每颗收益 ×0.7（递减叠加：100% / 70% / 49% / …）。</summary>
+        public const float DuplicateDamageDecay = 0.7f;
+
+        /// <summary>第 prior 颗同种增伤符石（从 0 开始）的收益倍率：1 / 0.7 / 0.49 / …</summary>
+        public static float DuplicateStackMultiplier(int prior)
+        {
+            if (prior <= 0) return 1f;
+            float mul = 1f;
+            for (int i = 0; i < prior; i++) mul *= DuplicateDamageDecay;
+            return mul;
+        }
+
+        private static bool IsDamageBonusRune(int idx)
+        {
+            return idx == RuneDatabase.Zhuohen || idx == RuneDatabase.Fengyu || idx == RuneDatabase.Guantong
+                || idx == RuneDatabase.Zhenbao || idx == RuneDatabase.Baolie || idx == RuneDatabase.Yanbao;
+        }
 
         /// <summary>某大类已计入套装的紫 + 件数。</summary>
         public int Count(RuneCategory category)
@@ -489,6 +516,7 @@ namespace EmberCorridor
         {
             RuneLoadout lo = new RuneLoadout();
             if (meta == null || meta.stones == null) return lo;
+            int[] sameSeen = new int[RuneDatabase.Count];
 
             for (int i = 0; i < meta.stones.Count; i++)
             {
@@ -500,9 +528,12 @@ namespace EmberCorridor
                 if (def.weaponIndex >= 0 && def.weaponIndex != activeGunIndex) continue;   // 绑定武器符石只对对应武器生效并计件
 
                 float v = RuneDatabase.StoneValue(st);   // 按该颗符石的实际波动数值（两位小数）结算
+                // v4.7：重复装备同种增伤符石采用递减收益（第 2 颗 70%、第 3 颗 49% …），避免叠满同类增伤符石收益失控
+                float dupMul = IsDamageBonusRune(idx) ? DuplicateStackMultiplier(sameSeen[idx]) : 1f;
+                if (IsDamageBonusRune(idx)) sameSeen[idx]++;
                 switch (idx)
                 {
-                    case RuneDatabase.Zhuohen: lo.DamageBonus += v / 100f; break;
+                    case RuneDatabase.Zhuohen: lo.DamageBonus += v / 100f * dupMul; break;
                     case RuneDatabase.Lianji: lo.ExtraHitChance += v / 100f; break;
                     case RuneDatabase.Zhongji: lo.ExtraHitRatio += v / 100f; break;
                     case RuneDatabase.Zaisheng: lo.RegenPerSec += v; break;
@@ -512,7 +543,7 @@ namespace EmberCorridor
                     case RuneDatabase.Xunjie: lo.Cdr += v / 100f; break;
                     case RuneDatabase.Huiliu: lo.HitCdr += v; break;
                     case RuneDatabase.Shouge: lo.KillCdr += v; break;
-                    default: lo.WeaponDamageBonus += v / 100f; break;   // 风语 / 贯通 / 震爆 / 爆裂
+                    default: lo.WeaponDamageBonus += v / 100f * dupMul; break;   // 风语 / 贯通 / 震爆 / 爆裂 / 焰爆
                 }
 
                 // 紫 + 按大类计件（同类任意符石混搭都算；绑定武器符石只有匹配当前武器时才走到这里）
@@ -533,6 +564,7 @@ namespace EmberCorridor
                 else if (activeGunIndex == 1) { lo.WeaponMagBonus = 2; lo.WeaponReloadMul = 0.85f; }
                 else if (activeGunIndex == 2) lo.WeaponSplashBonus = 0.25f;
                 else if (activeGunIndex == 3) lo.WeaponRadiusBonus = 0.25f;
+                else if (activeGunIndex == 4) lo.WeaponFireworkBlastBonus = 0.15f;   // v4.7：烟花炮路径爆炸范围 +15%
             }
             // 攻击 6 件：余烬灼烧 + 当前武器终极效果（机制在 RuneRuntime / PlayerShooter 里按 Set6(Attack) 判断）
 
@@ -562,7 +594,7 @@ namespace EmberCorridor
 
             // ---- 上限 ----
             lo.ExtraHitChance = Min(0.75f, lo.ExtraHitChance);
-            lo.ExtraHitRatio = Min(2.0f, lo.ExtraHitRatio);
+            lo.ExtraHitRatio = Min(MaxExtraHitRatio, lo.ExtraHitRatio);
             lo.Lifesteal = Min(0.08f, lo.Lifesteal);
             lo.Cdr = Min(0.45f, lo.Cdr);
             lo.SpellCdrExtra = Min(lo.SpellCdrExtra, Max(0f, 0.45f - lo.Cdr));

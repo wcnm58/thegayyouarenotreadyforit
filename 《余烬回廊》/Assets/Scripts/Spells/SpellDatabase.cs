@@ -54,6 +54,7 @@ namespace EmberCorridor
         public const float FrostFormDelay = 0.35f;        // 冰山成形时间
         public const float FrostFreezeRadius = 3.0f;
         public const float FrostFreezeDuration = 2.6f;
+        public const float FrostBossFreezeDuration = 0.9f;   // v4.7：Boss 冰冻固定 0.9 秒（原为普通时长 ×0.5 = 1.3 秒）
         public const float FrostEndDamage = 26f;          // 冰冻结束时的伤害
         public const float IcebergMaxHp = 60f;            // 满级被动：冰山可被攻击
         public const float IcebergBreakDamage = 52f;      // 提前碎冰：双倍伤害（26 × 2）
@@ -62,6 +63,7 @@ namespace EmberCorridor
 
         // ---------------- 磐岩 ----------------
         public const float RockDelay = 0.5f;
+        public const int RockMaxCount = 2;                 // v4.7：同时最多存在 2 个岩土山，超出时移除最早生成的
         public const float RockHp = 70f;
         public const float RockDuration = 8f;
         public const float RockWidth = 1.8f;
@@ -81,7 +83,8 @@ namespace EmberCorridor
         public const float PoisonTickDamage = 9f;
         public const float PoisonSlowFactor = 0.65f;      // 移速 −35%
         public const float PoisonSlowRefresh = 0.35f;
-        public const float PoisonRampMaxMultiplier = 2f;  // 满级被动：毒伤随时间最高翻倍
+        public const float PoisonRampMaxMultiplier = 1.6f; // v4.7：满级被动毒伤随时间最高 1.6 倍（原 2 倍）
         public const float PoisonWeakFactor = 0.6f;       // 满级被动：敌人造成的伤害 −40%
+        public const int PoisonMaxClouds = 1;             // v4.7：同一时间只保留 1 团毒云（新毒云替换旧毒云，毒伤不独立叠加）
     }
 }

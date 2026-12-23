@@ -32,12 +32,28 @@ namespace EmberCorridor
         private float _hitCdrIcd;
         private float _chainKillTimer;
         private int _chainKillCount;
+        private float _killCdrWindowStart = -99f;
+        private float _killCdrWindowUsed;
         private int _bowShotCount;
+
+        /// <summary>护盾总上限 = 玩家最大生命 × 30%（v4.7：防止重复叠加壁垒 / 生存 2 件套让护盾失控）。</summary>
+        public const float ShieldHpCapRatio = 0.30f;
+        /// <summary>击杀类减冷却（收割 + 连锁收割）每 1 秒最多返还的冷却秒数（v4.7 上限）。</summary>
+        public const float KillCdrPerSecondCap = 2.0f;
+        /// <summary>连锁收割：1.5 秒内最多额外触发的次数（v4.7：3 → 2，避免连续击杀无限返还）。</summary>
+        public const int ChainKillMaxExtra = 2;
 
         public float EmergencyCooldown { get { return _emergencyCd; } }
         public bool ReviveAvailable { get { return Loadout.Set6(RuneCategory.Survival) && !_reviveUsed; } }
         public float EchoTimer { get { return _echoTimer; } }
         public int BowShotCount { get { return _bowShotCount; } }
+        /// <summary>当前 1 秒窗口内已通过击杀返还的冷却秒数（诊断 / 测试用）。</summary>
+        public float KillCdrWindowUsed { get { return _killCdrWindowUsed; } }
+        /// <summary>当前实际生效的护盾上限（已按最大生命 30% 封顶）。</summary>
+        public float EffectiveShieldMax
+        {
+            get { return _health != null ? Mathf.Min(Loadout.ShieldMax, _health.maxHp * ShieldHpCapRatio) : Loadout.ShieldMax; }
+        }
 
         private void Awake()
         {
@@ -131,7 +147,8 @@ namespace EmberCorridor
             }
 
             // ---------- 壁垒：护盾恢复（受伤 6 秒后开始，12 秒回满）与生存 4 件减伤 ----------
-            float maxShield = Loadout.ShieldMax;
+            // v4.7：护盾总上限 = 玩家最大生命 × 30%（重复叠加壁垒符石 / 生存 2 件套也不会突破）
+            float maxShield = Mathf.Min(Loadout.ShieldMax, _health.maxHp * ShieldHpCapRatio);
             if (maxShield <= 0f && _health.shield > 0f) _health.shield = 0f;
             if (_health.shield > maxShield) _health.shield = maxShield;
             if (maxShield > 0f && _health.shield < maxShield && Time.time - _lastDamagedTime >= 6f)
@@ -225,13 +242,23 @@ namespace EmberCorridor
             float amount = Mathf.Min(Loadout.KillCdr, 4f);   // 单次击杀最多减 4 秒
             if (amount > 0f)
             {
-                bool chained = Loadout.Set6(RuneCategory.Utility) && _chainKillTimer > 0f && _chainKillCount < 3;
-                TriggerCooldownReduce(amount, false);
-                if (chained)
+                bool chained = Loadout.Set6(RuneCategory.Utility) && _chainKillTimer > 0f && _chainKillCount < ChainKillMaxExtra;
+                float wanted = chained ? amount * 2f : amount;
+
+                // v4.7：击杀类减冷却（收割 + 连锁收割）每 1 秒最多返还 KillCdrPerSecondCap 秒，
+                // 连续击杀 / 大量小怪时不会把冷却无限刷到 0
+                if (Time.time - _killCdrWindowStart >= 1f)
                 {
-                    TriggerCooldownReduce(amount, false);
-                    _chainKillCount++;
+                    _killCdrWindowStart = Time.time;
+                    _killCdrWindowUsed = 0f;
                 }
+                float allowed = Mathf.Min(wanted, Mathf.Max(0f, KillCdrPerSecondCap - _killCdrWindowUsed));
+                if (allowed > 0f)
+                {
+                    TriggerCooldownReduce(allowed, false);
+                    _killCdrWindowUsed += allowed;
+                }
+                if (chained && allowed > amount + 0.0001f) _chainKillCount++;
                 _chainKillTimer = 1.5f;
             }
 
@@ -309,6 +336,8 @@ namespace EmberCorridor
             if (_health == null || !Loadout.Set6(RuneCategory.Survival) || _reviveUsed) return false;
             _reviveUsed = true;
             _health.Revive(0.25f);
+            // 复活时清空玩家临时战斗状态（减速 / 击退 / 冲刺），避免带着残留状态起身
+            if (_player != null) _player.ClearCombatStatuses();
             if (_player != null && _player.transform.position.y < LevelManager.FallDeathY)
                 _player.RecoverToSafePosition();
             FloatingText.Spawn((Vector2)transform.position + Vector2.up * 1.2f, "浴火重生", new Color(1f, 0.62f, 0.32f, 1f), 1.05f);

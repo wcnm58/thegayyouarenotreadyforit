@@ -80,11 +80,79 @@ namespace EmberCorridor
         /// <summary>最近一次 Save 是否成功（写入 + 校验 + 替换全部完成）。</summary>
         public static bool LastSaveSucceeded { get; private set; }
 
+        // ---- 延迟批量保存（v4.7）----
+        /// <summary>标脏后延迟多久落盘（秒，不受暂停 timeScale 影响）。</summary>
+        public const float DeferredSaveDelay = 2f;
+        /// <summary>当前是否有尚未落盘的脏数据（拾取资源等高频操作只标脏，不立即写盘）。</summary>
+        public static bool HasPendingSave { get; private set; }
+        /// <summary>实际执行 Save 写入的次数（诊断 / 测试用：验证拾取不会每次都写盘）。</summary>
+        public static int SaveWriteCount { get; private set; }
+        private static MetaProgress _pendingMeta;
+        private static float _pendingSince;
+
+        /// <summary>
+        /// 标记进度已变化，稍后由 Tick 批量落盘（默认 2 秒）。
+        /// 用于拾取强化石 / 碎片 / 符石这类高频操作；购买升级、装备更换、关卡结算、返回主菜单等关键节点请直接调用 Flush。
+        /// </summary>
+        public static void MarkDirty(MetaProgress meta)
+        {
+            if (meta == null) return;
+            if (!HasPendingSave)
+            {
+                _pendingMeta = meta;
+                _pendingSince = Time.unscaledTime;
+                HasPendingSave = true;
+            }
+        }
+
+        /// <summary>每帧调用（GameManager.Update）：标脏后超过 DeferredSaveDelay 秒则批量落盘。</summary>
+        public static void Tick(float unscaledNow)
+        {
+            if (!HasPendingSave) return;
+            if (unscaledNow - _pendingSince >= DeferredSaveDelay) FlushPending();
+        }
+
+        /// <summary>若有脏数据则立即落盘（返回 true 表示本次写了盘）。</summary>
+        public static bool FlushPending()
+        {
+            if (!HasPendingSave) return false;
+            MetaProgress meta = _pendingMeta;
+            HasPendingSave = false;
+            _pendingMeta = null;
+            if (meta == null) return false;
+            Save(meta);
+            return true;
+        }
+
+        /// <summary>立即保存并清掉待写标记（购买升级 / 装备更换 / 关卡结算 / 返回主菜单 / 退出时调用）。</summary>
+        public static bool Flush(MetaProgress meta)
+        {
+            if (meta == null) return false;
+            HasPendingSave = false;
+            _pendingMeta = null;
+            return Save(meta);
+        }
+
+        /// <summary>丢弃待写标记（重置存档 / 读档时调用，不影响已写文件）。</summary>
+        public static void ClearPending()
+        {
+            HasPendingSave = false;
+            _pendingMeta = null;
+        }
+
+        /// <summary>测试用：清零写入次数统计。</summary>
+        public static void ResetWriteStats()
+        {
+            SaveWriteCount = 0;
+            ClearPending();
+        }
+
         // ------------------------------------------------------------------
         // 读档
         // ------------------------------------------------------------------
         public static MetaProgress Load()
         {
+            ClearPending();
             LastLoadSource = SaveLoadSource.New;
             LastLoadNotice = "";
             LastRepairCount = 0;
@@ -172,6 +240,7 @@ namespace EmberCorridor
         public static bool Save(MetaProgress meta)
         {
             LastSaveSucceeded = false;
+            SaveWriteCount++;
             if (meta == null) return false;
             try
             {
@@ -283,6 +352,7 @@ namespace EmberCorridor
         // ------------------------------------------------------------------
         public static void Delete()
         {
+            ClearPending();
             TryDeleteFile(SavePath);
             TryDeleteFile(BackupPath);
             TryDeleteFile(TempPath);

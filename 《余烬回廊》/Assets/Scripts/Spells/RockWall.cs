@@ -8,6 +8,7 @@ namespace EmberCorridor
     /// - 实体碰撞体只挡敌人和敌人子弹，玩家可以穿过（避免把玩家自己关在墙里）
     /// - 嘲讽半径内的敌人改为走向它并攻击它（每 0.8 秒 7 点伤害）
     /// - 8 秒后自动消失；被打碎时提前消失
+    /// - 同时最多存在 2 个（v4.7）：生成第 3 个时静默移除最早生成的那个，敌人随即恢复追击玩家
     /// - 满级被动：被毁时对周围敌人造成 34 点范围伤害（生成时的击飞在 SpellWorld 里结算）
     /// </summary>
     public class RockWall : MonoBehaviour
@@ -28,6 +29,19 @@ namespace EmberCorridor
 
         public static RockWall Spawn(Vector2 center, bool maxed, float dmgMul)
         {
+            // v4.7：同时最多存在 SpellDatabase.RockMaxCount（2）个岩土山；超出时移除最早生成的那一个
+            // （静默移除，不触发满级破碎伤害；敌人下一帧 FindTaunt 找不到被移除的岩土山就会恢复追击玩家）
+            while (All.Count >= SpellDatabase.RockMaxCount)
+            {
+                RockWall oldest = null;
+                for (int i = 0; i < All.Count; i++)
+                {
+                    if (All[i] != null) { oldest = All[i]; break; }
+                }
+                if (oldest == null) { All.RemoveAt(0); continue; }
+                oldest.RemoveSilently();
+            }
+
             GameObject go = new GameObject("RockWall");
             go.transform.position = new Vector3(center.x, center.y, 0f);
             if (LevelManager.Instance != null && LevelManager.Instance.RuntimeRoot != null)
@@ -90,6 +104,19 @@ namespace EmberCorridor
             if (_sr == null) return;
             float ratio = Mathf.Clamp01(Hp / SpellDatabase.RockHp);
             _sr.color = Color.Lerp(new Color(0.30f, 0.25f, 0.20f, 1f), _baseColor, ratio);
+        }
+
+        /// <summary>静默移除（被新岩土山挤掉 / 关卡清理）：不触发破碎伤害与特效，嘲讽立即失效。</summary>
+        public void RemoveSilently()
+        {
+            if (_destroyed)
+            {
+                All.Remove(this);
+                return;
+            }
+            _destroyed = true;
+            All.Remove(this);
+            if (gameObject != null) Destroy(gameObject);
         }
 
         private void Shatter(bool brokenByEnemy)

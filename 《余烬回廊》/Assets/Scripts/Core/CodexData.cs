@@ -147,7 +147,7 @@ namespace EmberCorridor
                     {
                         "冷却    " + N(d[1].cooldown) + " 秒",
                         "减速    半径 " + N(SpellDatabase.FrostSlowRadius) + " 格 · " + N(SpellDatabase.FrostSlowDuration) + " 秒 · 移速 ×" + N(SpellDatabase.FrostSlowFactor),
-                        "冰冻    半径 " + N(SpellDatabase.FrostFreezeRadius) + " 格 · " + N(SpellDatabase.FrostFreezeDuration) + " 秒（首领减半）",
+                        "冰冻    半径 " + N(SpellDatabase.FrostFreezeRadius) + " 格 · " + N(SpellDatabase.FrostFreezeDuration) + " 秒（首领固定 " + N(SpellDatabase.FrostBossFreezeDuration) + " 秒）",
                         "解冻伤害    " + N(SpellDatabase.FrostEndDamage),
                         "满级被动（火器 +9）    冰山可被攻击（" + N(SpellDatabase.IcebergMaxHp) + " 血），提前击碎造成 " + N(SpellDatabase.IcebergBreakDamage) + " 伤害并长时间减速"
                     }
@@ -161,6 +161,7 @@ namespace EmberCorridor
                     {
                         "冷却    " + N(d[2].cooldown) + " 秒",
                         "岩土山    生命 " + N(SpellDatabase.RockHp) + " · 持续 " + N(SpellDatabase.RockDuration) + " 秒 · 高 " + N(SpellDatabase.RockHeight) + " 格",
+                        "数量上限    同时最多 " + SpellDatabase.RockMaxCount + " 个（超出时移除最早生成的岩土山）",
                         "嘲讽半径    " + N(SpellDatabase.RockTauntRadius) + " 格",
                         "满级被动（火器 +9）    生成时击飞 " + N(SpellDatabase.RockKnockRadius) + " 格内敌人并眩晕 " + N(SpellDatabase.RockKnockStun) + " 秒；被毁时造成 " + N(SpellDatabase.RockBreakDamage) + " 范围伤害"
                     }
@@ -176,7 +177,8 @@ namespace EmberCorridor
                         "毒云    半径 " + N(SpellDatabase.PoisonRadius) + " 格 · 持续 " + N(SpellDatabase.PoisonDuration) + " 秒",
                         "伤害    每 " + N(SpellDatabase.PoisonTickInterval) + " 秒 " + N(SpellDatabase.PoisonTickDamage) + " 点",
                         "减速    移速 ×" + N(SpellDatabase.PoisonSlowFactor) + "（−" + N((1f - SpellDatabase.PoisonSlowFactor) * 100f) + "%）",
-                        "满级被动（火器 +9）    毒伤随时间最高翻倍，并使中毒敌人造成的伤害 −" + N((1f - SpellDatabase.PoisonWeakFactor) * 100f) + "%"
+                        "满级被动（火器 +9）    毒伤随时间最高 " + N(SpellDatabase.PoisonRampMaxMultiplier) + " 倍，并使中毒敌人造成的伤害 −" + N((1f - SpellDatabase.PoisonWeakFactor) * 100f) + "%",
+                        "毒云数量    同一时间只保留 1 团（再次施放替换旧毒云，毒伤不独立叠加）"
                     }
                 }
             };
@@ -280,7 +282,7 @@ namespace EmberCorridor
                 "蓄力冲击波    站定蓄力 1.35 秒并显示 13.5×3.8 格红色预警带，蓄满释放横向冲击波；起跳、冲刺穿过或绕后可躲开",
                 "追踪激光    准星跟随玩家 " + N(Enemy.BossAimTrackTime) + " 秒，随后停下并闪烁 " + N(Enemy.BossAimLockTime) + " 秒，向锁定位置发射贯穿整条路径的法术激光（伤害 " + N(Enemy.BossAimLaserDamage) + "）；锁定后侧移离开光路或冲刺无敌均可躲开",
                 "召唤爪牙    站定 0.55 秒在身侧召唤冲锋兵 / 射手，每次 " + Enemy.BossSummonCount + " 只（第二章起 " + Enemy.BossSummonCountLater + " 只），同屏上限 " + Enemy.BossMinionCap + " 只（满了改为冲撞）",
-                "召唤分身    召唤 2–3 个分身（血量 = 单条血条 18%），本体进入不可选中状态；击杀全部分身后本体现身"
+                "召唤分身    召唤 2–3 个分身（血量 = 单条血条 " + N(Enemy.BossCloneHpRatio * 100f) + "%），本体进入不可选中状态；击杀全部分身后本体现身"
             };
 
             string[] statsFor(int ch)
@@ -328,7 +330,7 @@ namespace EmberCorridor
         }
 
         // ------------------------------------------------------------------
-        // 符石（14 种，统一归入攻击 / 生存 / 功能三类；套装效果按大类紫+ 2 / 4 / 6 件触发）
+        // 符石（15 种，统一归入攻击 / 生存 / 功能三类；套装效果按大类紫+ 2 / 4 / 6 件触发）
         // ------------------------------------------------------------------
         private static CodexEntry[] BuildRunes()
         {
@@ -346,6 +348,7 @@ namespace EmberCorridor
                 string summary = catTxt + "符石。"
                     + (weapon ? "仅在使用「" + weaponName + "」时生效并计入攻击类件数；" : "")
                     + def.statText + "。同种同稀有度每颗在中间值 ±10% 内正态波动，数值保留两位小数；"
+                    + ((def.id == "zhuohen" || weapon) ? "重复装备同种增伤符石时，第 2 颗起每颗收益 ×" + N(RuneLoadout.DuplicateDamageDecay) + "（递减叠加）；" : "")
                     + "紫及以上同类符石 2 / 4 / 6 件触发" + setName + "（同类任意符石混搭均计件）。";
 
                 string[] stats = new string[RuneDatabase.RarityNames.Length + 2];
