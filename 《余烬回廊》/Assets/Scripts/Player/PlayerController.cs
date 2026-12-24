@@ -47,7 +47,25 @@ namespace EmberCorridor
         public BoxCollider2D BoxCollider { get; private set; }
         public bool IsGrounded { get; private set; }
         public bool IsDashing { get { return _dashTimer > 0f; } }
+        /// <summary>站在可破坏高台上（高台：俯射 +25%、装填 −15%，挡敌方子弹）。</summary>
         public bool OnBreakablePlatform { get { return IsGrounded && _groundBreakable != null; } }
+        /// <summary>站在单向薄平台上（高地：俯射 +15%）。</summary>
+        public bool OnThinPlatform { get { return IsGrounded && _groundOneWay && _groundBreakable == null; } }
+        /// <summary>站在矮墙 / 掩体顶面（高地：俯射 +15%；矮墙本身挡双方子弹）。</summary>
+        public bool OnLowWall { get { return IsGrounded && _groundLowWall; } }
+        /// <summary>站在任意高处平台（薄平台 / 可破坏高台 / 矮墙顶）：朝下射击触发高地优势。</summary>
+        public bool OnElevatedPlatform { get { return OnBreakablePlatform || OnThinPlatform || OnLowWall; } }
+        /// <summary>高地档位：0 地面 / 1 薄平台或矮墙（+15%）/ 2 可破坏高台（+25% · 装填 −15%）。</summary>
+        public int HighGroundTier
+        {
+            get
+            {
+                if (!IsGrounded) return 0;
+                if (_groundBreakable != null) return 2;
+                if (_groundOneWay || _groundLowWall) return 1;
+                return 0;
+            }
+        }
         public BreakablePlatform GroundBreakable { get { return IsGrounded ? _groundBreakable : null; } }
         public float DashCooldownRemaining { get { return _dashCdTimer; } }
         public bool IsSlowed { get { return _slowTimer > 0f; } }
@@ -62,6 +80,8 @@ namespace EmberCorridor
         private SpriteRenderer _bodySr;
         private Color _bodyBaseColor = Color.white;
         private BreakablePlatform _groundBreakable;
+        private bool _groundOneWay;      // 脚下是单向薄平台 / 可破坏高台（PlatformEffector2D）
+        private bool _groundLowWall;     // 脚下是矮墙 / 掩体顶面
 
         private float _coyoteTimer;
         private float _jumpBufferTimer;
@@ -285,6 +305,8 @@ namespace EmberCorridor
                 _coyoteTimer = 0f;
                 IsGrounded = false;
                 _groundBreakable = null;
+                _groundOneWay = false;
+                _groundLowWall = false;
             }
 
             // 可变跳高：没按住空格且还在快速上升时削掉上升速度
@@ -459,6 +481,8 @@ namespace EmberCorridor
         private bool CheckGrounded(Vector2 v, out BreakablePlatform bp)
         {
             bp = null;
+            _groundOneWay = false;
+            _groundLowWall = false;
             if (BoxCollider == null) return false;
             if (v.y > 0.05f) return false;
 
@@ -490,6 +514,9 @@ namespace EmberCorridor
             if (c.GetComponent<GroundMarker>() == null) return false;
             if (c.bounds.max.y > feetY + 0.14f) return false;
             bp = c.GetComponent<BreakablePlatform>();
+            _groundOneWay = bp != null || c.GetComponent<PlatformEffector2D>() != null;
+            SolidCover cover = c.GetComponent<SolidCover>();
+            _groundLowWall = cover != null && cover.blockPlayerBullets;
             return true;
         }
 

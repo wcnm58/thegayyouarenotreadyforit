@@ -15,7 +15,8 @@ namespace EmberCorridor
     {
         public float x, y, width, height;
         public bool oneWay;     // 薄平台：单向（可从下方跳穿）
-        public bool breakable;  // 可破坏高台（被击中 3 次坍塌，站上去俯射 +15%）
+        public bool breakable;  // 可破坏高台（被击中 3 次坍塌，站上去俯射有高台增益）
+        public bool lowWall;    // 矮墙 / 掩体（v4.8）：实心、半高、可站立，挡双方子弹；玩家子弹也会被挡
 
         /// <summary>普通单向薄平台：topY 是顶面高度。</summary>
         public static PlatformSpec Thin(float centerX, float topY, float width)
@@ -40,6 +41,26 @@ namespace EmberCorridor
                 height = thickness
             };
         }
+
+        /// <summary>矮墙 / 掩体（v4.8）：坐在地面上的半高实心块，顶面 topY、宽 width；挡敌方子弹，也挡玩家子弹。</summary>
+        public static PlatformSpec LowWall(float centerX, float topY, float width)
+        {
+            return new PlatformSpec
+            {
+                x = centerX,
+                y = topY * 0.5f,
+                width = width,
+                height = topY,
+                lowWall = true
+            };
+        }
+    }
+
+    /// <summary>可击落吊石（v4.8）：x 为横坐标，topY 为悬挂高度（中心点 y）。</summary>
+    public class DropRockSpec
+    {
+        public float x;
+        public float topY;
     }
 
     /// <summary>敌人出生点：x 是横坐标，feetY 是脚底所在高度。</summary>
@@ -86,6 +107,10 @@ namespace EmberCorridor
 
         public readonly List<PlatformSpec> platforms = new List<PlatformSpec>();
         public readonly List<SpawnSpec> spawns = new List<SpawnSpec>();
+        /// <summary>可击落吊石（v4.8 新地形）：玩家击落后砸击下方敌人。</summary>
+        public readonly List<DropRockSpec> dropRocks = new List<DropRockSpec>();
+        /// <summary>关卡开场提示（v4.8 教学用；空字符串 = 不显示）。</summary>
+        public string introHint = "";
         /// <summary>推进关的遭遇战区（防守 / 首领关为空）；spawns 为全部战区敌人的总数记录。</summary>
         public readonly List<ZoneSpec> zones = new List<ZoneSpec>();
 
@@ -221,7 +246,8 @@ namespace EmberCorridor
                 playerStart = new Vector2(2f, 0f),
                 finishX = 72.5f,
                 enemyHpMul = 1f,
-                enemyDmgMul = 1f
+                enemyDmgMul = 1f,
+                introHint = "站上平台朝下射击可获得高地优势（+15% 伤害）；可破坏高台更强（+25% 且装填更快）并能挡下敌方子弹。"
             };
 
             // 地面分成三段，中间两道 3.5 宽的缺口（跳一下就过）；
@@ -342,47 +368,36 @@ namespace EmberCorridor
             };
             d.description = descPool[(ch + st) % descPool.Length];
 
-            int gapCount = (ch == 0 && st <= 2) ? 2 : 3;
-            const float gapWidth = 3.4f;
-            int segCount = gapCount + 1;
-            float segLen = (width - gapCount * gapWidth) / segCount;
-
-            // 记录每段的可站立高度平台，供敌人出生点选择
-            List<float[]> platformSpots = new List<float[]>();   // [center, topY, halfWidth]
-
-            float cursor = 0f;
-            for (int s = 0; s < segCount; s++)
-            {
-                float x0 = cursor;
-                float x1 = cursor + segLen;
-                // 最左 / 最右两段地面向关卡边界外延伸（v4.6）：关卡两端不再留有能走下去的地面边缘，
-                // 配合 LevelManager 的边界挡板，玩家不会因为太靠左或太靠右掉出地图。
-                // 内部缺口的边界（x0 / x1）保持原样，只把外侧端点向外延展。
-                float groundLeft = s == 0 ? -EdgePad : x0;
-                float groundRight = s == segCount - 1 ? width + EdgePad : x1;
-                d.platforms.Add(PlatformSpec.Ground(groundLeft, groundRight));
-                cursor = x1 + gapWidth;
-
-                // 每段一块薄平台（顶面 2.2 ~ 2.4）
-                float topY = (rng.Next(2) == 0) ? 2.2f : 2.4f;
-                float pw = Mathf.Clamp(segLen - 6.5f, 4.0f, 5.6f);
-                float pc = Mathf.Clamp(x0 + segLen * 0.5f + Rand(rng, -1.6f, 1.6f),
-                    x0 + pw * 0.5f + 1.0f, x1 - pw * 0.5f - 1.0f);
-                d.platforms.Add(PlatformSpec.Thin(pc, topY, pw));
-                platformSpots.Add(new[] { pc, topY, pw * 0.5f });
-
-                // 较宽的地段追加一块可破坏高台（在高处，地面路线始终可绕开）
-                if (segLen > 17.5f && s != 0)
-                {
-                    float hw = 3.8f;
-                    float hc = Mathf.Clamp(pc + ((rng.Next(2) == 0) ? 3.4f : -3.4f), x0 + hw * 0.5f + 1f, x1 - hw * 0.5f - 1f);
-                    d.platforms.Add(PlatformSpec.High(hc, 4.3f, hw));
-                    platformSpots.Add(new[] { hc, 4.3f, hw * 0.5f });
-                }
-            }
-
             // 3 个遭遇战区：每个战区 2 波、从屏幕右侧进场，清空后放行；章节越高每波多 1 只
+            // v4.8：先算战区，再按战区布置地形——每个战区固定包含：
+            //   1 个矮墙掩体（挡敌方子弹，也挡玩家子弹）+ 1 块薄平台 + 1 块可破坏高台 + 1 个可击落吊石 + 1 道地面缺口（危险区）
             BuildAdvanceZones(d, ch, st, rng);
+
+            const float gapWidth = 3.4f;
+            float cursor = -EdgePad;   // 当前地面段左端（第一段向关卡左边界外延伸）
+            for (int z = 0; z < d.zones.Count; z++)
+            {
+                ZoneSpec zone = d.zones[z];
+                float zoneW = zone.lockX - zone.triggerX;
+                // 缺口放在战区右侧（敌人从右进场后要跨过它）：地面段到 gapStart 结束，gapEnd 之后开始下一段
+                float gapStart = zone.triggerX + zoneW * 0.68f;
+                float gapEnd = gapStart + gapWidth;
+                d.platforms.Add(PlatformSpec.Ground(cursor, gapStart));
+
+                // 战区战术地形（全部在缺口左侧的连续地面上，位置固定、不再随机偏移）
+                float coverX = zone.triggerX + zoneW * 0.16f;
+                float thinX = zone.triggerX + zoneW * 0.33f;
+                float highX = zone.triggerX + zoneW * 0.47f;
+                float rockX = zone.triggerX + zoneW * 0.60f;
+                d.platforms.Add(PlatformSpec.LowWall(coverX, 1.4f, 2.2f));
+                d.platforms.Add(PlatformSpec.Thin(thinX, 2.3f, 5.0f));
+                d.platforms.Add(PlatformSpec.High(highX, 4.3f, 3.8f));
+                d.dropRocks.Add(new DropRockSpec { x = rockX, topY = 4.7f });
+
+                cursor = gapEnd;
+            }
+            // 最后一段地面：从最后一个战区缺口之后一直延伸到关卡右边界外
+            d.platforms.Add(PlatformSpec.Ground(cursor, width + EdgePad));
 
             return d;
         }
@@ -416,6 +431,9 @@ namespace EmberCorridor
             d.platforms.Add(PlatformSpec.Thin(5f, 2.2f, 4.8f));
             d.platforms.Add(PlatformSpec.Thin(21f, 2.2f, 4.8f));
             d.platforms.Add(PlatformSpec.High(13f, 4.0f, 4.2f));
+            // v4.8：右侧矮墙掩体（玩家出生点右前方，可挡右侧射手的子弹）+ 右上方可击落吊石
+            d.platforms.Add(PlatformSpec.LowWall(18f, 1.4f, 2.2f));
+            d.dropRocks.Add(new DropRockSpec { x = 24f, topY = 4.8f });
             return d;
         }
 
@@ -452,6 +470,9 @@ namespace EmberCorridor
             d.platforms.Add(PlatformSpec.Thin(5f, 2.2f, 4.8f));
             d.platforms.Add(PlatformSpec.Thin(21f, 2.2f, 4.8f));
             d.platforms.Add(PlatformSpec.High(13f, 4.0f, 4.2f));
+            // v4.8：与防守关一致——矮墙掩体 + 可击落吊石
+            d.platforms.Add(PlatformSpec.LowWall(18f, 1.4f, 2.2f));
+            d.dropRocks.Add(new DropRockSpec { x = 24f, topY = 4.8f });
             return d;
         }
 
@@ -491,6 +512,8 @@ namespace EmberCorridor
             d.platforms.Add(PlatformSpec.Thin(14f, 4.2f, 5f));
             d.platforms.Add(PlatformSpec.Thin(24f, 4.2f, 5f));
             d.platforms.Add(PlatformSpec.Thin(34f, 4.2f, 5f));
+            // v4.8：场地中段上方悬挂一个可击落吊石（不挡首领走位，击落后砸击范围敌人）
+            d.dropRocks.Add(new DropRockSpec { x = 19f, topY = 5.4f });
 
             // 首领关不预置小怪：d.spawns 保持为空，小怪全部由首领在战斗中召唤
             return d;

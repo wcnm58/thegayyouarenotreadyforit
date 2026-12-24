@@ -178,6 +178,12 @@ namespace EmberCorridor
 
             BuildScenery(def, _root.transform);
             BuildPlatforms(def, _root.transform);
+            // v4.8：可击落吊石（悬挂在交战区上方，被玩家击中后坠落砸击敌人）
+            for (int i = 0; i < def.dropRocks.Count; i++)
+            {
+                DropRockSpec r = def.dropRocks[i];
+                DropRock.Spawn(new Vector2(r.x, r.topY));
+            }
             // 所有关卡（推进 / 防守 / 首领 / 挑战）：左右边界加不可见挡板，角色走不到会掉下去的地面边缘
             BuildBoundaryWalls(def, _root.transform);
             SpawnPlayer(def.playerStart, _root.transform);
@@ -215,6 +221,7 @@ namespace EmberCorridor
             if (SpellWorld.Instance != null) SpellWorld.Instance.Clear();
             Enemy.DestroyAll();
             BreakablePlatform.ClearAll();
+            DropRock.ClearAll();
 
             if (_root != null) Destroy(_root);
             _root = null;
@@ -276,11 +283,12 @@ namespace EmberCorridor
             for (int i = 0; i < def.platforms.Count; i++)
             {
                 PlatformSpec s = def.platforms[i];
-                GameObject go = new GameObject(s.breakable ? "BreakableHigh" : (s.oneWay ? "Platform" : "Ground"));
+                GameObject go = new GameObject(s.breakable ? "BreakableHigh" : (s.lowWall ? "LowWall" : (s.oneWay ? "Platform" : "Ground")));
                 go.transform.SetParent(parent, false);
                 go.transform.position = new Vector3(s.x, s.y, 0f);
 
                 Color color = s.breakable ? new Color(0.45f, 0.37f, 0.28f, 1f)
+                            : s.lowWall ? new Color(0.36f, 0.35f, 0.38f, 1f)
                             : s.oneWay ? new Color(0.30f, 0.34f, 0.42f, 1f)
                             : new Color(0.21f, 0.24f, 0.30f, 1f);
 
@@ -305,6 +313,17 @@ namespace EmberCorridor
                 {
                     BreakablePlatform bp = go.AddComponent<BreakablePlatform>();
                     bp.Init(BreakablePlatform.DefaultMaxHp, color);
+                    // v4.8：可破坏高台是实心掩体——挡敌方子弹（玩家子弹仍可穿过并累计破坏度）
+                    SolidCover cover = go.AddComponent<SolidCover>();
+                    cover.blockEnemyBullets = true;
+                    cover.blockPlayerBullets = false;
+                }
+                else if (s.lowWall)
+                {
+                    // v4.8：矮墙 / 掩体——挡敌方子弹，也挡玩家子弹（需要跳上墙顶或绕侧射击）
+                    SolidCover cover = go.AddComponent<SolidCover>();
+                    cover.blockEnemyBullets = true;
+                    cover.blockPlayerBullets = true;
                 }
             }
         }

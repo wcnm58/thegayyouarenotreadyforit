@@ -47,6 +47,7 @@ namespace EmberCorridor.Tests
             FloatingText.Clear();
             Enemy.DestroyAll();
             BreakablePlatform.ClearAll();
+            DropRock.ClearAll();
             Iceberg.ClearAll();
             RockWall.ClearAll();
             PoisonCloud.ClearAll();
@@ -1887,8 +1888,11 @@ namespace EmberCorridor.Tests
         // ==================================================================
         // 25. 寻路：行走敌人能跳上平台追玩家
         // ==================================================================
+        // 25. 寻路（v4.8）：近战怪不再跳上单向平台；玩家站在薄平台上时，
+        //     冲锋兵在平台下方蓄力「跳扑」（有前摇，可躲避 / 取消），盾兵只在下方等待
+        // ==================================================================
         [UnityTest]
-        public IEnumerator Walkers_JumpOntoPlatform_ToReachPlayer()
+        public IEnumerator Walkers_DoNotClimbPlatforms_LeapAttackFromBelow()
         {
             yield return Boot();
             yield return StartCleanLevel(0);
@@ -1901,50 +1905,98 @@ namespace EmberCorridor.Tests
             if (prb != null) prb.SetVelocity(Vector2.zero);
             yield return new WaitForSeconds(0.3f);
             Assert.IsTrue(p.IsGrounded, "玩家应站在薄平台上");
+            Assert.AreEqual(1, p.HighGroundTier, "薄平台 = 高地档位 1");
 
             Enemy rusher = Enemy.Spawn(EnemyKind.Rusher, new Vector2(8f, 0f));
             Enemy shield = Enemy.Spawn(EnemyKind.Shield, new Vector2(6f, 0f));
             yield return null;
 
+            // 观察 5 秒：两者都不能跳上薄平台；冲锋兵应出现跳扑前摇 / 腾空，盾兵只在下方等待
             float t0 = Time.time;
-            bool rusherUp = false, shieldUp = false;
-            while (Time.time - t0 < 8f && !(rusherUp && shieldUp))
+            float rusherAboveTime = 0f, rusherMaxAbove = 0f;
+            bool shieldOnPlatform = false, leapWindupSeen = false, leapAirSeen = false;
+            while (Time.time - t0 < 5f)
             {
                 p.Health.Heal(100f);
-                if (rusher != null && rusher.IsAlive && rusher.transform.position.y > 2.3f && Mathf.Abs(rusher.transform.position.x - 12f) < 3.2f) rusherUp = true;
-                if (shield != null && shield.IsAlive && shield.transform.position.y > 2.3f && Mathf.Abs(shield.transform.position.x - 12f) < 3.2f) shieldUp = true;
+                if (rusher != null && rusher.IsAlive)
+                {
+                    if (rusher.transform.position.y > 2.3f) { rusherAboveTime += Time.deltaTime; rusherMaxAbove = Mathf.Max(rusherMaxAbove, rusherAboveTime); }
+                    else rusherAboveTime = 0f;
+                    if (rusher.IsLeapWindingUp) leapWindupSeen = true;
+                    if (rusher.IsLeapAttacking) leapAirSeen = true;
+                }
+                if (shield != null && shield.IsAlive && shield.transform.position.y > 2.3f) shieldOnPlatform = true;
                 yield return null;
             }
+            Assert.Less(rusherMaxAbove, 0.6f, "冲锋兵跳扑不会越过平台顶面，不会落上单向薄平台（平台是近战临时安全区）");
+            Assert.Less(rusher.transform.position.y, 2.3f, "跳扑结束后冲锋兵应回到地面");
+            Assert.IsFalse(shieldOnPlatform, "盾兵不应跳上单向薄平台");
+            Assert.IsTrue(leapWindupSeen, "冲锋兵在平台下方应蓄力跳扑（带前摇提示）");
+            Assert.IsTrue(leapAirSeen, "冲锋兵应跃起跳扑玩家");
 
-            Assert.IsTrue(rusherUp, "冲锋兵应跳上 2.4 格高的薄平台（实际 y=" + (rusher != null ? rusher.transform.position.y : -99f).ToString("0.00") + "）");
-            Assert.IsTrue(shieldUp, "盾兵应跳上 2.4 格高的薄平台（实际 y=" + (shield != null ? shield.transform.position.y : -99f).ToString("0.00") + "）");
+            // ---- 跳扑前摇期间玩家离开：跳扑应取消（不进入腾空扑击） ----
+            Enemy.DestroyAll();
+            yield return null;
+            p.transform.position = new Vector3(12f, 2.4f + PlayerController.Height * 0.5f + 0.03f, 0f);
+            if (prb != null) prb.SetVelocity(Vector2.zero);
+            yield return new WaitForSeconds(0.25f);
+            Enemy dodger = Enemy.Spawn(EnemyKind.Rusher, new Vector2(12f, 0f));
+            float tWind = Time.time;
+            while (!dodger.IsLeapWindingUp && Time.time - tWind < 3f) { p.Health.Heal(100f); yield return null; }
+            Assert.IsTrue(dodger.IsLeapWindingUp, "贴近后应进入跳扑前摇");
+            // 蓄力期间侧移离开（水平距离 3.5 格 > 跳扑触发范围 2.2 格）
+            p.transform.position = new Vector3(15.5f, 2.4f + PlayerController.Height * 0.5f + 0.03f, 0f);
+            if (prb != null) prb.SetVelocity(Vector2.zero);
+            bool attackedAfterDodge = false;
+            float tDodge = Time.time;
+            while (Time.time - tDodge < 0.9f)
+            {
+                p.Health.Heal(100f);
+                if (dodger != null && dodger.IsLeapAttacking) attackedAfterDodge = true;
+                yield return null;
+            }
+            Assert.IsFalse(attackedAfterDodge, "蓄力期间玩家离开跳扑范围，跳扑应取消");
+            Assert.AreEqual(100f, p.Health.currentHp, 0.5f, "躲开后玩家不应掉血");
 
-            // 玩家站到可破坏高台（18.5，顶面 4.4）上：薄平台上的冲锋兵应再跳一层上去
+            // ---- 原地不动：跳扑命中玩家一次 ----
+            Enemy.DestroyAll();
+            yield return null;
+            p.transform.position = new Vector3(12f, 2.4f + PlayerController.Height * 0.5f + 0.03f, 0f);
+            if (prb != null) prb.SetVelocity(Vector2.zero);
+            yield return new WaitForSeconds(0.25f);
+            p.Health.Init(100f);
+            Enemy attacker = Enemy.Spawn(EnemyKind.Rusher, new Vector2(12f, 0f));
+            float tHit = Time.time;
+            float hp0 = p.Health.currentHp;
+            while (p.Health.currentHp >= hp0 - 0.01f && Time.time - tHit < 4f) yield return null;
+            Assert.Less(p.Health.currentHp, hp0 - 0.01f, "原地不动应被跳扑命中");
+            Assert.IsFalse(attacker == null || !attacker.IsAlive, "跳扑命中后冲锋兵应存活落地");
+
+            // ---- 可破坏高台（顶面 4.4）超出跳扑高度：近战怪只能走到正下方等待 ----
+            Enemy.DestroyAll();
+            yield return null;
+            p.Health.Init(100f);
             p.transform.position = new Vector3(18.5f, 4.4f + PlayerController.Height * 0.5f + 0.03f, 0f);
             if (prb != null) prb.SetVelocity(Vector2.zero);
             yield return new WaitForSeconds(0.3f);
             Assert.IsTrue(p.IsGrounded, "玩家应站在高台上");
-            Enemy climber = Enemy.Spawn(EnemyKind.Rusher, new Vector2(12f, 2.4f));
+            Assert.AreEqual(2, p.HighGroundTier, "可破坏高台 = 高地档位 2");
+            Enemy climber = Enemy.Spawn(EnemyKind.Rusher, new Vector2(15f, 0f));
             yield return null;
-
             float t1 = Time.time;
-            bool climbed = false;
-            string trace = "";
-            float nextSample = 0f;
-            while (Time.time - t1 < 6f && !climbed)
+            bool climberUp = false, climberLeap = false;
+            while (Time.time - t1 < 3f)
             {
                 p.Health.Heal(100f);
-                if (climber != null && climber.IsAlive && climber.transform.position.y > 4.3f && Mathf.Abs(climber.transform.position.x - 18.5f) < 2.4f) climbed = true;
-                if (Time.time - t1 >= nextSample)
+                if (climber != null && climber.IsAlive)
                 {
-                    nextSample += 0.25f;
-                    trace += climber != null ? ("[" + climber.transform.position.x.ToString("0.0") + "," + climber.transform.position.y.ToString("0.0") + "]") : "[dead]";
+                    if (climber.transform.position.y > 3.8f) climberUp = true;
+                    if (climber.IsLeapWindingUp || climber.IsLeapAttacking) climberLeap = true;
                 }
                 yield return null;
             }
-            Assert.IsTrue(climbed, "薄平台上的冲锋兵应再跳上可破坏高台（实际 pos=" +
-                (climber != null ? climber.transform.position.x.ToString("0.00") + "," + climber.transform.position.y.ToString("0.00") : "null") +
-                "，高台剩余数=" + BreakablePlatform.All.Count + "，轨迹=" + trace + "）");
+            Assert.IsFalse(climberUp, "冲锋兵不应跳上可破坏高台");
+            Assert.IsFalse(climberLeap, "可破坏高台超出跳扑高度，不应起跳");
         }
 
         // ==================================================================
@@ -6477,6 +6529,315 @@ namespace EmberCorridor.Tests
                 false, false, null, 1f, 1f, false, false, false, false, 1f, false);
             yield return new WaitForSeconds(1.2f);
             Assert.AreEqual(1000f - dmg, t2.Health.currentHp, 0.6f, "未开连环爆时只结算终点爆炸");
+        }
+
+        // ==================================================================
+        // 102. v4.8 地形：高地优势（薄平台 +15% / 可破坏高台 +25% 且装填 −15%），地面平射无加成
+        // ==================================================================
+        [UnityTest]
+        public IEnumerator Terrain_HighGroundBonus_Thin15_High25_Reload15()
+        {
+            yield return Boot();
+            yield return StartCleanLevel(0);
+            PlayerController p = PlayerController.Instance;
+            PlayerShooter shooter = PlayerShooter.Instance;
+            MethodInfo fire = typeof(PlayerShooter).GetMethod("FireGun", BindingFlags.Instance | BindingFlags.NonPublic);
+            Assert.IsNotNull(fire, "应能反射调用 FireGun");
+            WeaponDef musket = WeaponDatabase.Guns[1];
+
+            shooter.SelectSlot(1);   // 切到火枪
+            yield return new WaitForSeconds(0.3f);
+            Rigidbody2D prb = p.GetComponent<Rigidbody2D>();
+            foreach (Projectile pj in Object.FindObjectsOfType<Projectile>()) Object.Destroy(pj.gameObject);
+            yield return null;
+
+            // ---- 地面平射：无高地加成 ----
+            MovePlayerAway(2f);
+            yield return new WaitForSeconds(0.25f);
+            Assert.AreEqual(0, shooter.HighGroundTier, "站在地面时没有高地档位");
+            SetPrivateField(shooter, "_aimDir", Vector2.right);
+            fire.Invoke(shooter, new object[] { musket, new Vector2(12f, 0.6f) });
+            yield return null;
+            Projectile[] shots = Object.FindObjectsOfType<Projectile>();
+            Assert.AreEqual(1, shots.Length, "开火后应生成 1 发子弹");
+            Assert.AreEqual(musket.damage, shots[0].Damage, 0.01f, "地面平射伤害不加成");
+            Object.Destroy(shots[0].gameObject);
+            yield return null;
+
+            // ---- 薄平台俯射：+15% ----
+            p.transform.position = new Vector3(12f, 2.4f + PlayerController.Height * 0.5f + 0.03f, 0f);
+            prb.SetVelocity(Vector2.zero);
+            yield return new WaitForSeconds(0.3f);
+            Assert.IsTrue(p.IsGrounded && p.OnThinPlatform, "玩家应站在薄平台上");
+            Assert.AreEqual(1, shooter.HighGroundTier, "薄平台 = 高地档位 1");
+            SetPrivateField(shooter, "_aimDir", new Vector2(0.6f, -0.8f));
+            fire.Invoke(shooter, new object[] { musket, new Vector2(14f, 0.5f) });
+            yield return null;
+            shots = Object.FindObjectsOfType<Projectile>();
+            Assert.AreEqual(1, shots.Length);
+            Assert.AreEqual(musket.damage * 1.15f, shots[0].Damage, 0.02f, "薄平台俯射 +15% 伤害");
+            Object.Destroy(shots[0].gameObject);
+            yield return null;
+
+            // ---- 可破坏高台俯射：+25% ----
+            p.transform.position = new Vector3(18.5f, 4.4f + PlayerController.Height * 0.5f + 0.03f, 0f);
+            prb.SetVelocity(Vector2.zero);
+            yield return new WaitForSeconds(0.3f);
+            Assert.IsTrue(p.OnBreakablePlatform, "玩家应站在可破坏高台上");
+            Assert.AreEqual(2, shooter.HighGroundTier, "可破坏高台 = 高地档位 2");
+            SetPrivateField(shooter, "_aimDir", new Vector2(0.6f, -0.8f));
+            fire.Invoke(shooter, new object[] { musket, new Vector2(20f, 0.5f) });
+            yield return null;
+            shots = Object.FindObjectsOfType<Projectile>();
+            Assert.AreEqual(1, shots.Length);
+            Assert.AreEqual(musket.damage * 1.25f, shots[0].Damage, 0.02f, "可破坏高台俯射 +25% 伤害");
+            Object.Destroy(shots[0].gameObject);
+            yield return null;
+
+            // ---- 装填 −15%：站在可破坏高台上装填时间 ×0.85 ----
+            WeaponRuntime w = shooter.CurrentGun;
+            w.Refill();
+            Assert.IsTrue(w.TryFire(), "打 1 发");
+            w.ForceReload();
+            float expectHigh = musket.reloadTime * (1f / w.MaxAmmo) * 0.85f;
+            Assert.AreEqual(expectHigh, w.ReloadTotal, 0.003f, "可破坏高台：装填时间 −15%");
+            // 回到地面：装填倍率恢复 1.0
+            MovePlayerAway(2f);
+            yield return new WaitForSeconds(0.25f);
+            w.Refill();
+            Assert.IsTrue(w.TryFire(), "打 1 发");
+            w.ForceReload();
+            float expectGround = musket.reloadTime * (1f / w.MaxAmmo);
+            Assert.AreEqual(expectGround, w.ReloadTotal, 0.003f, "地面装填不加成");
+        }
+
+        // ==================================================================
+        // 103. v4.8 掩体：实心掩体（矮墙 / 可破坏高台）挡敌方子弹；矮墙也挡玩家子弹
+        // ==================================================================
+        [UnityTest]
+        public IEnumerator Terrain_SolidCover_BlocksEnemyBullets_And_LowWallBlocksPlayerBullets()
+        {
+            yield return Boot();
+            _gm.StartLevel(LevelDatabase.IndexOf(0, 1));   // 1-2（推进关：带矮墙 / 高台 / 吊石）
+            yield return null;
+            _gm.Level.CancelPendingSpawns();
+            Enemy.DestroyAll();
+            yield return null;
+            LevelDef def = _gm.Level.Def;
+
+            PlatformSpec wall = null, high = null;
+            foreach (PlatformSpec pl in def.platforms)
+            {
+                if (pl.lowWall) wall = pl;
+                if (pl.breakable && high == null) high = pl;
+            }
+            Assert.IsNotNull(wall, "推进关应有矮墙掩体");
+            Assert.IsNotNull(high, "推进关应有可破坏高台");
+            float wx = wall.x, topY = wall.height;
+
+            PlayerController p = PlayerController.Instance;
+            Rigidbody2D prb = p.GetComponent<Rigidbody2D>();
+            p.transform.position = new Vector3(wx - 2.6f, PlayerController.Height * 0.5f + 0.03f, 0f);
+            prb.SetVelocity(Vector2.zero);
+            yield return new WaitForSeconds(0.25f);
+            p.Health.Init(100f);
+
+            // 1) 敌方子弹从矮墙右侧水平射来（高度在墙体内）→ 被挡下，玩家不掉血
+            Projectile.LaunchEnemy(new Vector2(wx + 2.2f, 0.8f), Vector2.left, 12f, 10f);
+            yield return new WaitForSeconds(0.5f);
+            Assert.AreEqual(100f, p.Health.currentHp, 0.01f, "矮墙应挡下敌方子弹");
+            Assert.AreEqual(0, Object.FindObjectsOfType<Projectile>().Length, "被挡下的敌方子弹应销毁");
+
+            // 2) 高于矮墙顶面的敌方子弹不被挡（继续飞行）
+            Projectile.LaunchEnemy(new Vector2(wx + 2.2f, topY + 1.4f), Vector2.left, 12f, 10f);
+            yield return new WaitForSeconds(0.15f);
+            Assert.AreEqual(1, Object.FindObjectsOfType<Projectile>().Length, "高于矮墙顶面的子弹不被挡");
+            foreach (Projectile pj in Object.FindObjectsOfType<Projectile>()) Object.Destroy(pj.gameObject);
+            yield return null;
+
+            // 3) 玩家子弹从矮墙左侧水平射向墙 → 被挡下，墙后敌人不掉血
+            Enemy behind = Enemy.Spawn(EnemyKind.Shooter, new Vector2(wx + 2.6f, 0f));
+            behind.Health.Init(100f);
+            Rigidbody2D brb = behind.GetComponent<Rigidbody2D>();
+            brb.bodyType = RigidbodyType2D.Kinematic;
+            brb.SetVelocity(Vector2.zero);
+            behind.transform.position = new Vector3(wx + 2.6f, 0.6f, 0f);
+            yield return null;
+            WeaponDef musket = WeaponDatabase.Guns[1];
+            Projectile.Launch(musket, new Vector2(wx - 2.0f, 0.8f), Vector2.right, false);
+            yield return new WaitForSeconds(0.5f);
+            Assert.AreEqual(100f, behind.Health.currentHp, 0.01f, "矮墙应挡下玩家子弹（需要跳上墙顶或绕侧）");
+
+            // 4) 可破坏高台同样挡敌方子弹（从高台上方向下射来的子弹被挡下）
+            float hx = high.x, hTop = high.y + high.height * 0.5f;
+            Projectile.LaunchEnemy(new Vector2(hx, hTop + 2.2f), Vector2.down, 12f, 10f);
+            yield return new WaitForSeconds(0.3f);
+            Assert.AreEqual(0, Object.FindObjectsOfType<Projectile>().Length, "可破坏高台应挡下敌方子弹");
+        }
+
+        // ==================================================================
+        // 104. v4.8 矮墙：近战怪跳过矮墙继续追击；玩家可以站上矮墙顶面（高地档位 1）
+        // ==================================================================
+        [UnityTest]
+        public IEnumerator Terrain_LowWall_EnemyJumpsOver_And_PlayerStandsOnTop()
+        {
+            yield return Boot();
+            _gm.StartLevel(LevelDatabase.IndexOf(0, 1));
+            yield return null;
+            _gm.Level.CancelPendingSpawns();
+            Enemy.DestroyAll();
+            yield return null;
+            LevelDef def = _gm.Level.Def;
+            PlatformSpec wall = null;
+            foreach (PlatformSpec pl in def.platforms) if (pl.lowWall) { wall = pl; break; }
+            Assert.IsNotNull(wall, "推进关应有矮墙掩体");
+            float wx = wall.x, topY = wall.height;
+
+            PlayerController p = PlayerController.Instance;
+            Rigidbody2D prb = p.GetComponent<Rigidbody2D>();
+            p.transform.position = new Vector3(wx + 2.6f, PlayerController.Height * 0.5f + 0.03f, 0f);
+            prb.SetVelocity(Vector2.zero);
+            yield return new WaitForSeconds(0.25f);
+            Enemy rusher = Enemy.Spawn(EnemyKind.Rusher, new Vector2(wx - 2.6f, 0f));
+            yield return null;
+            float t0 = Time.time;
+            bool crossed = false;
+            while (Time.time - t0 < 5f)
+            {
+                p.Health.Heal(100f);
+                if (rusher != null && rusher.IsAlive && rusher.transform.position.x > wx + 1.2f && rusher.transform.position.y < 1.5f)
+                {
+                    crossed = true;
+                    break;
+                }
+                yield return null;
+            }
+            Assert.IsTrue(crossed, "近战怪应跳过矮墙继续追击（不会被矮墙卡住）");
+
+            // 玩家站上矮墙顶面
+            p.transform.position = new Vector3(wx, topY + PlayerController.Height * 0.5f + 0.03f, 0f);
+            prb.SetVelocity(Vector2.zero);
+            yield return new WaitForSeconds(0.3f);
+            Assert.IsTrue(p.IsGrounded && p.OnLowWall, "玩家应能站上矮墙顶面");
+            Assert.AreEqual(1, p.HighGroundTier, "矮墙顶面 = 高地档位 1");
+            Assert.IsTrue(p.OnElevatedPlatform, "矮墙顶面属于高地平台");
+        }
+
+        // ==================================================================
+        // 105. v4.8 可击落吊石：被玩家子弹击中后坠落，砸击下方敌人（伤害 + 眩晕），一次性
+        // ==================================================================
+        [UnityTest]
+        public IEnumerator Terrain_DropRock_TriggeredByShot_FallsAndDamagesEnemies()
+        {
+            yield return Boot();
+            _gm.StartLevel(LevelDatabase.IndexOf(0, 1));
+            yield return null;
+            _gm.Level.CancelPendingSpawns();
+            Enemy.DestroyAll();
+            yield return null;
+            LevelDef def = _gm.Level.Def;
+            Assert.GreaterOrEqual(def.dropRocks.Count, 1, "推进关应生成可击落吊石");
+            DropRockSpec spec = def.dropRocks[0];
+            DropRock rock = null;
+            foreach (DropRock r in DropRock.All) if (Mathf.Abs(r.Position.x - spec.x) < 0.01f) rock = r;
+            Assert.IsNotNull(rock, "关卡应生成吊石对象");
+            Assert.IsFalse(rock.Dropped, "吊石初始悬挂未坠落");
+
+            Enemy target = Enemy.Spawn(EnemyKind.Shooter, new Vector2(spec.x, 0f));
+            target.Health.Init(200f);
+            Rigidbody2D trb = target.GetComponent<Rigidbody2D>();
+            trb.bodyType = RigidbodyType2D.Kinematic;
+            trb.SetVelocity(Vector2.zero);
+            target.transform.position = new Vector3(spec.x, 0.6f, 0f);
+            yield return null;
+
+            // 玩家子弹击中吊石 → 触发坠落
+            WeaponDef musket = WeaponDatabase.Guns[1];
+            Projectile.Launch(musket, new Vector2(spec.x - 2.5f, spec.topY), Vector2.right, false);
+            float t0 = Time.time;
+            while (rock != null && !rock.Dropped && Time.time - t0 < 1f) yield return null;
+            Assert.IsTrue(rock == null || rock.Dropped, "子弹击中吊石应触发坠落");
+
+            // 等落地砸击
+            t0 = Time.time;
+            while (rock != null && !rock.Resolved && Time.time - t0 < 2f) yield return null;
+            yield return null;
+            Assert.IsTrue(rock == null || rock.Resolved, "吊石落地砸击后应结算并销毁（一次性）");
+            Assert.IsFalse(DropRock.All.Contains(rock), "已砸击的吊石应从场景列表移除");
+            float dealt = 200f - target.Health.currentHp;
+            Assert.AreEqual(DropRock.RockDamage * 2f, dealt, 0.5f, "坠落撞到 + 落地砸击各 40 伤害（共 80）");
+        }
+
+        // ==================================================================
+        // 106. v4.8 战区地形数据：除 1-1 外每个推进关的每个战区都固定有
+        //      1 矮墙掩体 + 1 薄平台 + 1 可破坏高台 + 1 可击落吊石 + 1 道地面缺口；1-1 带教学提示
+        // ==================================================================
+        [Test]
+        public void Terrain_ZoneLayout_AllAdvanceLevels_PerZoneTacticalKit()
+        {
+            int checkedLevels = 0;
+            for (int i = 0; i < LevelDatabase.Levels.Length; i++)
+            {
+                LevelDef def = LevelDatabase.Levels[i];
+                if (def.type != LevelType.Advance || def.dropRocks.Count == 0) continue;   // 1-1 保留原始布局
+                checkedLevels++;
+                Assert.AreEqual(3, def.zones.Count, def.Code);
+                Assert.AreEqual(3, def.dropRocks.Count, def.Code + " 每个战区 1 个吊石");
+                foreach (ZoneSpec zone in def.zones)
+                {
+                    int cover = 0, high = 0, thin = 0, rock = 0;
+                    foreach (PlatformSpec pl in def.platforms)
+                    {
+                        float left = pl.x - pl.width * 0.5f, right = pl.x + pl.width * 0.5f;
+                        if (right <= zone.triggerX || left >= zone.lockX) continue;
+                        if (pl.lowWall) cover++;
+                        else if (pl.breakable) high++;
+                        else if (pl.oneWay) thin++;
+                    }
+                    foreach (DropRockSpec r in def.dropRocks) if (r.x > zone.triggerX && r.x < zone.lockX) rock++;
+                    Assert.AreEqual(1, cover, def.Code + " 每个战区 1 个矮墙掩体");
+                    Assert.AreEqual(1, high, def.Code + " 每个战区 1 个可破坏高台");
+                    Assert.AreEqual(1, thin, def.Code + " 每个战区 1 块薄平台");
+                    Assert.AreEqual(1, rock, def.Code + " 每个战区 1 个可击落吊石");
+
+                    bool gap = false;
+                    for (float x = zone.triggerX + 0.5f; x < zone.lockX - 0.5f && !gap; x += 0.25f)
+                    {
+                        bool covered = false;
+                        foreach (PlatformSpec pl in def.platforms)
+                        {
+                            if (pl.oneWay || pl.breakable || pl.lowWall) continue;
+                            if (x >= pl.x - pl.width * 0.5f && x <= pl.x + pl.width * 0.5f) { covered = true; break; }
+                        }
+                        if (!covered) gap = true;
+                    }
+                    Assert.IsTrue(gap, def.Code + " 每个战区应有一道地面缺口（危险区）");
+                }
+            }
+            Assert.GreaterOrEqual(checkedLevels, 14, "除 1-1 外的推进关都应采用战区战术地形");
+
+            // 1-1：保留原始布局 + 教学提示
+            LevelDef l1 = LevelDatabase.Levels[0];
+            Assert.IsFalse(string.IsNullOrEmpty(l1.introHint), "1-1 应有开场教学提示");
+            int high11 = 0;
+            foreach (PlatformSpec pl in l1.platforms) if (pl.breakable) high11++;
+            Assert.AreEqual(3, high11, "1-1 保留 3 块可破坏高台");
+
+            // 防守关 / 挑战竞技场有矮墙 + 吊石；首领关有吊石
+            for (int ch = 0; ch < LevelDatabase.ChapterCount; ch++)
+            {
+                LevelDef d4 = LevelDatabase.Levels[LevelDatabase.IndexOf(ch, 3)];
+                bool hasLow = false;
+                foreach (PlatformSpec pl in d4.platforms) if (pl.lowWall) hasLow = true;
+                Assert.IsTrue(hasLow, d4.Code + " 防守关应有矮墙掩体");
+                Assert.GreaterOrEqual(d4.dropRocks.Count, 1, d4.Code + " 防守关应有吊石");
+                LevelDef d7 = LevelDatabase.Levels[LevelDatabase.IndexOf(ch, 6)];
+                Assert.GreaterOrEqual(d7.dropRocks.Count, 1, d7.Code + " 首领关应有吊石");
+            }
+            LevelDef arena = LevelDatabase.CreateChallengeArena("测试竞技场", 60f, 14);
+            bool arenaLow = false;
+            foreach (PlatformSpec pl in arena.platforms) if (pl.lowWall) arenaLow = true;
+            Assert.IsTrue(arenaLow && arena.dropRocks.Count >= 1, "挑战竞技场应有矮墙与吊石");
         }
     }
 }

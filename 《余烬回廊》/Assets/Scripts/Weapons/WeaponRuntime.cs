@@ -20,7 +20,8 @@ namespace EmberCorridor
 
         /// <summary>弹匣上限（基础弹匣 + 贯通符石 4 件的 +2）。</summary>
         public readonly int MaxAmmo;
-        private readonly float _reloadMul;       // 装填时间倍率（贯通 4 件 0.85）
+        /// <summary>装填时间倍率（贯通 4 件 0.85；站在可破坏高台上时由 PlayerShooter 再乘 0.85，v4.8）。</summary>
+        public float ReloadMul { get; set; }
         private readonly float _fireIntervalMul; // 射击间隔倍率（风语 4 件 1/1.15）
 
         /// <summary>当前弹匣里的子弹数。</summary>
@@ -49,7 +50,7 @@ namespace EmberCorridor
             if (def == null) throw new ArgumentNullException("def");
             Def = def;
             MaxAmmo = def.magSize + (magBonus > 0 ? magBonus : 0);
-            _reloadMul = reloadMul > 0f ? reloadMul : 1f;
+            ReloadMul = reloadMul > 0f ? reloadMul : 1f;
             _fireIntervalMul = fireIntervalMul > 0f ? fireIntervalMul : 1f;
             Ammo = MaxAmmo;
             Cooldown = 0f;
@@ -186,7 +187,7 @@ namespace EmberCorridor
             if (used <= 0) return;
             IsReloading = true;
             ReloadBullets = used;
-            ReloadTotal = ReloadDuration(Def, MaxAmmo, used, _reloadMul);
+            ReloadTotal = ReloadDuration(Def, MaxAmmo, used, ReloadMul);
             ReloadRemaining = ReloadTotal;
             _reloadDelayTimer = 0f;
         }

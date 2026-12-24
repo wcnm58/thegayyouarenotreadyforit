@@ -537,7 +537,15 @@ namespace EmberCorridor
                         Kill();
                         return true;
                     }
-                    // 敌方子弹穿过平台
+                    // v4.8：实心掩体（可破坏高台 / 矮墙）挡下敌方子弹；薄平台与地面仍然穿过
+                    SolidCover cover = col.GetComponent<SolidCover>();
+                    if (cover != null && cover.blockEnemyBullets)
+                    {
+                        FlashEffect.Spawn(pos, 0.30f, new Color(0.82f, 0.42f, 1f, 0.75f), 0.14f);
+                        Kill();
+                        return true;
+                    }
+                    // 敌方子弹穿过薄平台
                     continue;
                 }
 
@@ -570,6 +578,31 @@ namespace EmberCorridor
                         return true;
                     }
                     FlashEffect.Spawn(pos, 0.3f, new Color(0.7f, 0.9f, 1f, 0.85f), 0.15f);
+                    Kill();
+                    return true;
+                }
+
+                // v4.8：可击落吊石——玩家子弹 / 弹体击中后触发坠落（抛物线投掷物按落点结算，不提前触发）
+                DropRock dropRock = col.GetComponent<DropRock>();
+                if (dropRock != null && !dropRock.Dropped && !_ballistic)
+                {
+                    dropRock.TriggerDrop();
+                    FlashEffect.Spawn(pos, 0.35f, new Color(1f, 0.78f, 0.42f, 0.85f), 0.14f);
+                    Kill();
+                    return true;
+                }
+
+                // v4.8：矮墙 / 掩体挡玩家子弹（需要跳上墙顶或绕侧射击）；抛物线投掷物按落点结算
+                SolidCover playerCover = col.GetComponent<SolidCover>();
+                if (playerCover != null && playerCover.blockPlayerBullets)
+                {
+                    if (_ballistic) continue;
+                    if (_kind == ProjectileKind.Bomb || (_kind == ProjectileKind.Shell && _splashRadius > 0f))
+                    {
+                        Explode(pos);
+                        return true;
+                    }
+                    FlashEffect.Spawn(pos, _hitRadius + 0.14f, new Color(0.85f, 0.86f, 0.92f, 0.8f), 0.12f);
                     Kill();
                     return true;
                 }
@@ -714,6 +747,12 @@ namespace EmberCorridor
             {
                 Collider2D col = cols[i];
                 if (col == null) continue;
+                DropRock dropRock = col.GetComponent<DropRock>();
+                if (dropRock != null && !dropRock.Dropped)
+                {
+                    dropRock.TriggerDrop();
+                    continue;
+                }
                 Enemy e = col.GetComponent<Enemy>();
                 if (e == null || !e.IsAlive || e == exclude) continue;
                 e.TakeDamage(dmg, DamageSource.Gun, 0f);

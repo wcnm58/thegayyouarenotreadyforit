@@ -265,6 +265,10 @@ namespace EmberCorridor
         public bool IsSlowed { get { return _slowTimer > 0f; } }
         public bool IsStunned { get { return _stunTimer > 0f; } }
         public bool IsMeleeWindingUp { get { return _meleeWindup > 0f; } }
+        /// <summary>是否正在跳扑前摇（v4.8：平台下方的近战怪蓄力跳扑）。</summary>
+        public bool IsLeapWindingUp { get { return _leapWindup > 0f; } }
+        /// <summary>是否正在跳扑腾空（v4.8）。</summary>
+        public bool IsLeapAttacking { get { return _leapAttack; } }
         public float MeleeWindupRemaining { get { return _meleeWindup; } }
         public float MeleeCooldown { get { return _meleeCd; } }
         public float FreezeRemaining { get { return _freezeTimer; } }
@@ -319,6 +323,15 @@ namespace EmberCorridor
         /// <summary>不超过这个高度的落差直接走上去，不用起跳。</summary>
         private const float MaxStepUp = 0.42f;
 
+        // ---- 近战跳扑（v4.8）：近战怪不再跳上单向平台，改为在平台下方蓄力后跳起扑击 ----
+        public const float LeapWindup = 0.42f;        // 跳扑前摇（秒）：身体变橙膨胀，可后撤 / 侧移 / 冲刺躲开
+        public const float LeapCooldown = 1.8f;       // 两次跳扑之间的最短间隔
+        public const float LeapTriggerRangeX = 2.2f;  // 水平距离在此范围内才起跳
+        public const float LeapMinRise = 0.8f;        // 玩家脚底比怪物脚底高出多少格起跳
+        public const float LeapMaxRise = 3.05f;       // 高出超过这个高度（可破坏高台）就不跳了
+        public const float LeapVxMin = 2.6f;
+        public const float LeapVxMax = 6.2f;
+
         /// <summary>可站立平台的水平范围与顶面高度（从 GroundMarker 换算）。</summary>
         private struct WalkSurface
         {
@@ -348,6 +361,11 @@ namespace EmberCorridor
         private float _flashTimer;
         private float _attackTimer;       // 岩土山嘲讽攻击的冷却
         private float _meleeWindup;       // >0 表示正在近战前摇
+        private float _leapWindup;        // >0 表示正在跳扑前摇
+        private float _leapWindupTotal;
+        private float _leapCd;            // 跳扑冷却
+        private bool _leapAttack;         // 正在跳扑腾空阶段
+        private bool _leapHit;            // 本次跳扑已命中过玩家
         private float _meleeWindupTotal;  // 本次前摇的总时长（用于表现进度）
         private float _meleeCd;           // 攻击间隔剩余时间
         private float _shootTimer;
@@ -768,6 +786,7 @@ namespace EmberCorridor
         {
             if (_dead) return;
             _dead = true;
+            CancelLeap();
             ClearStatusEffects();   // 死亡时清空全部状态效果（灼烧 / 减速 / 冰冻 / 眩晕等），避免残留状态被后续逻辑读到
             if (IsBoss)
             {
@@ -787,6 +806,15 @@ namespace EmberCorridor
         {
             _meleeWindup = 0f;
             _meleeWindupTotal = 0f;
+        }
+
+        /// <summary>打断跳扑（冰冻 / 眩晕 / 死亡时调用）。</summary>
+        private void CancelLeap()
+        {
+            _leapWindup = 0f;
+            _leapWindupTotal = 0f;
+            _leapAttack = false;
+            _leapHit = false;
         }
 
 
@@ -878,6 +906,7 @@ namespace EmberCorridor
             if (_meleeCd > 0f) _meleeCd -= dt;
             if (_jumpTimer > 0f) _jumpTimer -= dt;
             if (_stunTimer > 0f) _stunTimer -= dt;
+            if (_leapCd > 0f) _leapCd -= dt;
 
             if (_slowTimer > 0f)
             {
@@ -986,6 +1015,18 @@ namespace EmberCorridor
 
             float grow = 1f + 0.14f * windupProgress;
 
+            // 跳扑前摇：身体变橙并膨胀（提示即将从平台下方跃起扑击）
+            if (_leapWindup > 0f && _leapWindupTotal > 0f && _freezeTimer <= 0f)
+            {
+                float leapProg = Mathf.Clamp01(1f - _leapWindup / _leapWindupTotal);
+                float pulse = 0.5f + 0.5f * Mathf.Sin(Time.time * 30f);
+                Color warn = new Color(1f, 0.60f, 0.24f, 1f);
+                c = Color.Lerp(_sr.color, warn, Mathf.Clamp01(0.35f + 0.45f * leapProg + 0.15f * pulse));
+                if (_flashTimer > 0f) c = Color.white;
+                _sr.color = c;
+                grow = Mathf.Max(grow, 1f + 0.16f * leapProg);
+            }
+
             // 飞行自爆兵引信：贴身后快速闪烁变红并膨胀，提示即将爆炸（此时离开爆炸范围即可躲避）
             if (Kind == EnemyKind.Bomber && _bomberAttached && _freezeTimer <= 0f)
             {
@@ -1033,6 +1074,7 @@ namespace EmberCorridor
         private void UpdateMeleeAttack(float dt, PlayerController player)
         {
             if (Kind == EnemyKind.Shooter || Kind == EnemyKind.Flyer || Kind == EnemyKind.Bomber) return;   // 远程 / 自爆敌人：没有近战 / 接触伤害
+            if (_leapAttack || _leapWindup > 0f) { CancelMeleeWindup(); return; }   // 跳扑期间不走地面近战前摇
 
             if (player == null || player.Health == null || player.Health.IsDead
                 || _freezeTimer > 0f || _stunTimer > 0f)
@@ -1090,6 +1132,38 @@ namespace EmberCorridor
             if (_meleeWindup > 0f)
             {
                 v.x = 0f;
+                _rb.SetVelocity(v);
+                return;
+            }
+
+            // 跳扑前摇（v4.8）：站定蓄力，结束后朝玩家所在平台跃起
+            if (_leapWindup > 0f)
+            {
+                _leapWindup -= dt;
+                v.x = 0f;
+                _rb.SetVelocity(v);
+                if (_leapWindup > 0f) return;
+                _leapWindupTotal = 0f;
+                if (!CanLeapAtPlayer(player))
+                {
+                    _leapCd = 0.5f;   // 玩家已离开跳扑范围：取消
+                    return;
+                }
+                float feetNow = Center.y - Height * 0.5f;
+                float rise = Mathf.Max(0.3f, (player.transform.position.y - PlayerController.Height * 0.5f) - feetNow);
+                // 跳扑最高点停在玩家脚下平台顶面稍下方（不会越过平台顶面，因此不会落上单向平台）
+                float apex = Mathf.Max(0.35f, rise - 0.15f);
+                float vy = Mathf.Sqrt(2f * JumpGravity * apex);
+                float tLand = 2f * vy / JumpGravity;
+                float dxp = player.transform.position.x - transform.position.x;
+                float vx = Mathf.Clamp(Mathf.Abs(dxp) / Mathf.Max(0.2f, tLand), LeapVxMin, LeapVxMax);
+                _leapAttack = true;
+                _leapHit = false;
+                v.x = (dxp >= 0f ? 1f : -1f) * vx;
+                v.y = vy;
+                _jumpTimer = 0.9f;
+                _gapJump = false;
+                _jumpDir = dxp >= 0f ? 1 : -1;
                 _rb.SetVelocity(v);
                 return;
             }
@@ -1164,9 +1238,18 @@ namespace EmberCorridor
             if (grounded)
             {
                 _gapJump = false;
+                if (_leapAttack) { _leapAttack = false; _leapHit = false; }   // 跳扑落地
                 float feetY = Center.y - Height * 0.5f;
                 float playerFeetY = player.transform.position.y - PlayerController.Height * 0.5f;
                 bool playerBelow = playerFeetY < feetY - 0.35f;   // 玩家在怪物下方的低层
+
+                // v4.8：前方是矮墙 / 掩体（实心、有 GroundMarker）→ 跳过去，不会顶在墙前原地踏步
+                if (_jumpTimer <= 0f && CheckWallAhead(dir))
+                {
+                    LaunchJump(dir, 3.6f, 0.55f, false, ref v);
+                    _rb.SetVelocity(v);
+                    return;
+                }
                 bool playerAir = !player.IsGrounded;               // 玩家正在跳跃 / 腾空
                 CollectWalkSurfaces();
 
@@ -1254,8 +1337,10 @@ namespace EmberCorridor
                     }
                     else
                     {
-                        // 玩家不在下方、面前又跳不过去（或太远）：停在边缘，不自己走出平台掉下去
-                        blocked = true;
+                        // 玩家不在下方、面前又跳不过去（或太远）：矮墙级别的小落差（≤2.2 格）直接走下去；
+                        // 否则停在边缘，不自己走出平台掉下去
+                        if (!playerBelow && !playerAir && SmallDropAhead(dir, feetY)) blocked = false;
+                        else blocked = true;
                     }
                 }
 
@@ -1269,12 +1354,20 @@ namespace EmberCorridor
                 }
                 else if (_jumpTimer <= 0f && player.IsGrounded && toPlayer.y > 0.55f)
                 {
-                    // ---------- 2) 玩家站在上方（平台 / 台阶）：找一块跳得上去的平台追上去 ----------
-                    float vx;
-                    if (TryFindClimbJump(dir, feetY, player, out vx))
-                        LaunchJump(dir, vx, 0.9f, false, ref v);
-                    else
-                        v.x = dir * speed;
+                    // ---------- 2) 玩家站在高处平台上（v4.8）----------
+                    // 近战怪不再跳上单向平台（薄平台 / 高台）：
+                    // - 冲锋兵靠近后蓄力「跳扑」（有前摇，可侧移 / 冲刺躲避）；
+                    // - 高度超出跳扑范围（如可破坏高台）或盾兵：走到玩家正下方等待，由飞行怪 / 射手 / 自爆兵处理高台。
+                    if (!isShield && _leapCd <= 0f && CanLeapAtPlayer(player))
+                    {
+                        _leapWindupTotal = LeapWindup;
+                        _leapWindup = LeapWindup;
+                        v.x = 0f;
+                        _rb.SetVelocity(v);
+                        return;
+                    }
+                    if (Mathf.Abs(dx) > 0.35f) v.x = dir * speed;
+                    else v.x = 0f;
                 }
                 else
                 {
@@ -1285,6 +1378,15 @@ namespace EmberCorridor
             {
                 // 空中：跨越深渊的跳跃保持最低水平速度；跳上平台的跳跃保持起跳时的水平速度（可以原地起跳）
                 if (_gapJump && Mathf.Abs(v.x) < JumpAirMinSpeed) v.x = _jumpDir * JumpAirMinSpeed;
+
+                // 跳扑：腾空途中碰到玩家即造成一次伤害（每次跳扑只结算一次）
+                if (_leapAttack && !_leapHit && player != null && player.Health != null && !player.Health.IsDead
+                    && InMeleeRange(player, 0.20f))
+                {
+                    _leapHit = true;
+                    player.Health.TakeDamage(_touchDamage * OutDamageMul, 0.6f);
+                    FlashEffect.Spawn(player.transform.position, 0.55f, new Color(1f, 0.70f, 0.36f, 0.85f), 0.16f);
+                }
             }
 
             _rb.SetVelocity(v);
@@ -1312,6 +1414,8 @@ namespace EmberCorridor
                 if (bp != null && bp.Broken) continue;
                 Collider2D c = g.SurfaceCollider;
                 if (c == null) continue;
+                // v4.8：行走寻路只把实心地面与矮墙顶面当作可行走表面；单向薄平台 / 可破坏高台不再跳上去
+                if (c.GetComponent<PlatformEffector2D>() != null) continue;
                 Bounds b = c.bounds;
                 _surfaces.Add(new WalkSurface { left = b.min.x, right = b.max.x, top = b.max.y });
             }
@@ -1481,6 +1585,32 @@ namespace EmberCorridor
             return true;
         }
 
+        /// <summary>玩家是否站在跳扑可命中的高处平台上（脚底高出 0.8~3.05 格、水平距离 ≤ 2.2 格）。</summary>
+        private bool CanLeapAtPlayer(PlayerController player)
+        {
+            if (player == null || player.Health == null || player.Health.IsDead || !player.IsGrounded) return false;
+            if (!player.OnElevatedPlatform) return false;
+            float myFeet = Center.y - Height * 0.5f;
+            float pFeet = player.transform.position.y - PlayerController.Height * 0.5f;
+            float rise = pFeet - myFeet;
+            if (rise < LeapMinRise || rise > LeapMaxRise) return false;
+            return Mathf.Abs(player.transform.position.x - transform.position.x) <= LeapTriggerRangeX;
+        }
+
+        /// <summary>前方是否有矮墙级别的小落差（≤2.2 格，例如从矮墙顶面走下地面）。</summary>
+        private bool SmallDropAhead(int dir, float feetY)
+        {
+            float probeX = transform.position.x + dir * (Width * 0.5f + 0.45f);
+            int n = Physics2D.RaycastNonAlloc(new Vector2(probeX, feetY - 0.06f), Vector2.down, _rayHits, 2.25f);
+            for (int i = 0; i < n; i++)
+            {
+                Collider2D c = _rayHits[i].collider;
+                if (c == null || c.isTrigger || c == _col) continue;
+                if (c.GetComponent<GroundMarker>() != null && _rayHits[i].distance <= 2.2f) return true;
+            }
+            return false;
+        }
+
         private void LaunchJump(int dir, float vx, float cooldown, bool gapJump, ref Vector2 v)
         {
             v.x = dir * vx;
@@ -1513,6 +1643,14 @@ namespace EmberCorridor
                 bool hasCur = FindStandingSurface(feetY, out cur);
                 bool gapAhead = !CheckGroundAhead(dir);
                 bool atEdge = hasCur ? IsAtEdge(dir, cur) : gapAhead;
+
+                // v4.8：前方是矮墙 / 掩体 → 跳过去
+                if (_jumpTimer <= 0f && CheckWallAhead(dir))
+                {
+                    LaunchJump(dir, 3.4f, 0.55f, false, ref v);
+                    _rb.SetVelocity(v);
+                    return true;
+                }
 
                 if (atEdge)
                 {
@@ -1558,6 +1696,13 @@ namespace EmberCorridor
 
                     if (!jumped)
                     {
+                        // v4.8：矮墙级别的小落差（≤2.2 格）直接走下去；否则停在边缘，不往空隙里走
+                        if (SmallDropAhead(dir, feetY))
+                        {
+                            v.x = dir * walkSpeed;
+                            _rb.SetVelocity(v);
+                            return true;
+                        }
                         // 前方空隙太宽 / 跳不过去 / 目标就在空隙里：停在边缘，不再往空隙里走，也不来回跳
                         v.x = 0f;
                         _rb.SetVelocity(v);
@@ -1754,6 +1899,17 @@ namespace EmberCorridor
                 return;
             }
 
+            // v4.8：实心掩体（矮墙 / 高台）会挡下敌方子弹——看不到玩家时不开火，改为朝玩家方向移动 / 跳上掩体找射击角度
+            if (rock == null && !HasLineOfSight(Center, (Vector2)player.transform.position))
+            {
+                float sdx = player.transform.position.x - transform.position.x;
+                int side = sdx >= 0f ? 1 : -1;
+                float tx = transform.position.x + side * 3.0f;
+                _zoneAnchorX = tx;   // 绕位后以新位置为目标，不再拉回旧锚点
+                UpdateWalkIn(dt, ref v, tx);
+                return;
+            }
+
             _shootTimer -= dt;
             if (_shootTimer > 0f) return;
 
@@ -1773,6 +1929,21 @@ namespace EmberCorridor
             Projectile.LaunchEnemy(origin, dirVec, _bulletSpeed, _bulletDamage * OutDamageMul);
         }
 
+
+        /// <summary>射手到目标之间是否没有实心掩体（矮墙 / 可破坏高台）遮挡。</summary>
+        private bool HasLineOfSight(Vector2 from, Vector2 to)
+        {
+            if ((to - from).sqrMagnitude < 0.0001f) return true;
+            RaycastHit2D[] hits = Physics2D.LinecastAll(from, to);
+            for (int i = 0; i < hits.Length; i++)
+            {
+                Collider2D c = hits[i].collider;
+                if (c == null || c.isTrigger || c == _col) continue;
+                SolidCover cover = c.GetComponent<SolidCover>();
+                if (cover != null && cover.blockEnemyBullets) return false;
+            }
+            return true;
+        }
 
         // ------------------------------------------------------------------
         // 地形探测（统一用 GroundMarker 组件，不依赖 Layer / Tag）

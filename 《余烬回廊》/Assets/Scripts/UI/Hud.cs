@@ -2000,10 +2000,15 @@ namespace EmberCorridor
                 string dashText = player.DashCooldownRemaining <= 0f ? "就绪" : "恢复中";
                 Label(new Rect(28f, 48f, 232f, 18f), "冲刺 " + dashText, 12, ColDim);
 
-                if (player.OnBreakablePlatform)
+                if (player.OnElevatedPlatform)
                 {
-                    Box(new Rect(18f, 74f, 250f, 24f), new Color(0.24f, 0.19f, 0.10f, 0.85f));
-                    Label(new Rect(26f, 74f, 236f, 24f), "高台：朝下射击 +15% 伤害 · 零扩散", 12, ColGoldLight);
+                    bool highPlat = player.OnBreakablePlatform;
+                    string groundText = highPlat
+                        ? "高台：俯射 +25% · 零扩散 · 装填 −15%"
+                        : "高地：俯射 +15% · 零扩散";
+                    Box(new Rect(18f, 74f, 250f, 24f), highPlat ? new Color(0.24f, 0.19f, 0.10f, 0.85f) : new Color(0.10f, 0.18f, 0.14f, 0.85f));
+                    Label(new Rect(26f, 74f, 236f, 24f), groundText, 12,
+                        highPlat ? ColGoldLight : new Color(0.66f, 0.92f, 0.74f, 1f));
                 }
             }
 
@@ -2202,6 +2207,15 @@ namespace EmberCorridor
             // ---------- 弹道瞄准预览（直线 / 抛物线虚线 + 落点标记） ----------
             AimGuide guide = AimGuide.Instance;
             DrawAimGuide(cam);
+
+            // ---------- 关卡开场教学提示（v4.8：1-1 等带 introHint 的关卡，前 10 秒显示）----------
+            if (level != null && level.Def != null && !string.IsNullOrEmpty(level.Def.introHint) && gm.RunTime < 10f)
+            {
+                float hintAlpha = Mathf.Clamp01((10f - gm.RunTime) / 1.5f);
+                Box(new Rect(vw * 0.5f - 310f, 84f, 620f, 30f), new Color(0.08f, 0.10f, 0.14f, 0.82f * hintAlpha));
+                Label(new Rect(vw * 0.5f - 310f, 84f, 620f, 30f), "提示：" + level.Def.introHint, 12,
+                    new Color(0.95f, 0.88f, 0.66f, hintAlpha), TextAnchor.MiddleCenter);
+            }
 
             // ---------- 底部：目标 + 操作提示 ----------
             if (level != null && level.Def != null)

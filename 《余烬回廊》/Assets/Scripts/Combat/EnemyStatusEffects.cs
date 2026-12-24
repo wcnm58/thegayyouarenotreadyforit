@@ -58,6 +58,7 @@ namespace EmberCorridor
             if (IsBoss) duration = Mathf.Min(duration, SpellDatabase.FrostBossFreezeDuration);   // Boss 冰冻固定 0.9 秒
             _freezeTimer = Mathf.Max(_freezeTimer, duration);
             CancelMeleeWindup();
+            CancelLeap();
             if (_rb != null)
             {
                 Vector2 v = _rb.GetVelocity();
@@ -81,6 +82,7 @@ namespace EmberCorridor
         {
             _stunTimer = Mathf.Max(_stunTimer, duration);
             CancelMeleeWindup();
+            CancelLeap();
         }
 
         /// <summary>击退 / 击飞。Boss 免疫位移，但眩晕时间照常（不会让 Boss 长时间定住）。</summary>
@@ -90,6 +92,7 @@ namespace EmberCorridor
             if (IsBoss) return;   // Boss 免疫位移与击退附带的眩晕（否则磐岩 / 震爆可以把 Boss 锁住）
             _stunTimer = Mathf.Max(_stunTimer, stun);
             CancelMeleeWindup();
+            CancelLeap();
             if (_rb != null) _rb.SetVelocity(new Vector2(vx, vy));
         }
 

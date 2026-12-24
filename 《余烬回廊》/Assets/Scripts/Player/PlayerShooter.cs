@@ -10,7 +10,8 @@ namespace EmberCorridor
     ///   Q 在「武器 / 法术」两种模式之间切换
     /// - 切换槽位 / 选枪都有 0.22 秒前摇，期间不能攻击
     /// - R 手动装填；每把枪弹药与装填状态独立保存在 WeaponRuntime 里
-    /// - 高台战术：站在可破坏高台上且朝下射击 → 伤害 +15%、弹道零扩散
+    /// - 高地优势（v4.8）：站在任意高处的平台且朝下射击 → 伤害 +15%、弹道零扩散（薄平台 / 矮墙顶）；
+    ///   站在可破坏高台上更强：伤害 +25%、弹道零扩散、装填时间 −15%
     /// </summary>
     public class PlayerShooter : MonoBehaviour
     {
@@ -29,7 +30,16 @@ namespace EmberCorridor
         [Tooltip("切换枪械 / 法术槽位的前摇时间")]
         public float weaponSwitchDelay = 0.22f;
 
+        /// <summary>高地优势：薄平台 / 矮墙顶（档位 1）朝下射击的伤害加成。</summary>
+        public const float HighGroundThinBonus = 0.15f;
+        /// <summary>高地优势：可破坏高台（档位 2）朝下射击的伤害加成。</summary>
+        public const float HighGroundHighBonus = 0.25f;
+        /// <summary>可破坏高台：站在上面时装填时间倍率（−15%）。</summary>
+        public const float HighGroundReloadMul = 0.85f;
+
         private WeaponRuntime[] _allGuns;   // 全部武器运行时（按全局武器下标：0 弓 / 1 火枪 / 2 火炮 / 3 炸药 / 4 烟花炮）
+        private float[] _baseReloadMul;     // 每把枪的基准装填倍率（贯通 4 件 0.85；高台加成在此基础上再乘）
+        private float _lastHighGroundHintTime = -99f;
         private int[] _weaponIds;           // 当前武器栏位里的 2 个全局武器下标（按选择顺序）
         private int _slot;                  // 当前武器槽位 0..1
         private WeaponMode _mode = WeaponMode.Gun;
@@ -51,6 +61,17 @@ namespace EmberCorridor
         public WeaponMode Mode { get { return _mode; } }
         public float SwitchTimer { get { return _switchTimer; } }
         public Vector2 AimDir { get { return _aimDir; } }
+        /// <summary>当前所在地形的高地档位（0 地面 / 1 薄平台或矮墙顶 / 2 可破坏高台）。</summary>
+        public int HighGroundTier { get { return _player != null ? _player.HighGroundTier : 0; } }
+        /// <summary>当前是否站在任意高处平台（HUD 提示用）。</summary>
+        public bool OnHighGround { get { return HighGroundTier > 0; } }
+        /// <summary>档位对应的朝下射击伤害加成。</summary>
+        public static float HighGroundBonusFor(int tier)
+        {
+            if (tier >= 2) return HighGroundHighBonus;
+            if (tier == 1) return HighGroundThinBonus;
+            return 0f;
+        }
 
         /// <summary>按武器槽位取武器运行时（0 / 1 对应栏位顺序，不是全局武器下标）。</summary>
         public WeaponRuntime GetGun(int slot)
@@ -77,6 +98,7 @@ namespace EmberCorridor
 
             WeaponDef[] defs = WeaponDatabase.Guns;
             _allGuns = new WeaponRuntime[defs.Length];
+            _baseReloadMul = new float[defs.Length];
             for (int i = 0; i < defs.Length; i++)
             {
                 // 攻击 4 / 6 件武器强化按当前武器结算：给每把枪单独 BuildLoadout(i)，只有匹配的武器拿到对应强化
@@ -84,6 +106,7 @@ namespace EmberCorridor
                 int magBonus = lo != null ? lo.WeaponMagBonus : 0;
                 float reloadMul = lo != null ? lo.WeaponReloadMul : 1f;
                 float fireMul = lo != null && lo.WeaponFireRateBonus > 0f ? 1f / (1f + lo.WeaponFireRateBonus) : 1f;
+                _baseReloadMul[i] = reloadMul;
                 _allGuns[i] = new WeaponRuntime(defs[i], magBonus, reloadMul, fireMul);
             }
             _slot = 0;
@@ -115,14 +138,24 @@ namespace EmberCorridor
             if (GameManager.Instance != null && GameManager.Instance.Paused) return;
             float dt = Time.deltaTime;
 
+            if (_player == null) return;
+
+            // v4.8：站在可破坏高台上 → 所有枪的装填时间 ×0.85（新开始的装填按当前所在位置结算）
+            bool onHighPlatform = _player.OnBreakablePlatform;
+            if (_allGuns != null)
+            {
+                for (int i = 0; i < _allGuns.Length; i++)
+                {
+                    _allGuns[i].ReloadMul = _baseReloadMul[i] * (onHighPlatform ? HighGroundReloadMul : 1f);
+                }
+            }
+
             // 所有枪每帧推进计时：切走的枪若在装填，也会在后台装完
             if (_allGuns != null)
             {
                 for (int i = 0; i < _allGuns.Length; i++) _allGuns[i].Tick(dt);
             }
             if (_switchTimer > 0f) _switchTimer -= dt;
-
-            if (_player == null) return;
 
             bool playing = GameManager.Instance == null || GameManager.Instance.State == GameState.Playing;
             if (!playing || (_player.Health != null && _player.Health.IsDead))
@@ -260,14 +293,23 @@ namespace EmberCorridor
                 return;
             }
 
-            // 高台战术：站在可破坏高台且朝下射击 → 伤害 +15%、弹道不扩散
+            // 高地优势（v4.8）：站在任意高处平台（薄平台 / 矮墙顶 +15%，可破坏高台 +25%）且朝下射击 → 伤害加成、弹道零扩散
             // 注意 Unity 里 y 轴向上，所以「朝下」是 _aimDir.y < -0.35
             float bonus = 0f;
             float spread = def.spreadDeg;
-            if (_player.OnBreakablePlatform && _aimDir.y < -0.35f)
+            int highTier = HighGroundTier;
+            if (highTier > 0 && _aimDir.y < -0.35f)
             {
-                bonus = 0.15f;
+                bonus = HighGroundBonusFor(highTier);
                 spread = 0f;
+                // 飘字反馈：让高地收益一眼可见（节流，避免连发刷屏）
+                if (Time.time - _lastHighGroundHintTime > 0.7f)
+                {
+                    _lastHighGroundHintTime = Time.time;
+                    string label = highTier >= 2 ? "高台 +25%" : "高地 +15%";
+                    FloatingText.Spawn((Vector2)transform.position + Vector2.up * 1.25f, label,
+                        highTier >= 2 ? new Color(1f, 0.80f, 0.42f, 1f) : new Color(0.62f, 0.95f, 0.72f, 1f), 0.8f);
+                }
             }
 
             Vector2 origin = (Vector2)transform.position + _aimDir * 0.48f;
