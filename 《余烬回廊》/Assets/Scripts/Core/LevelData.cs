@@ -16,7 +16,7 @@ namespace EmberCorridor
         public float x, y, width, height;
         public bool oneWay;     // 薄平台：单向（可从下方跳穿）
         public bool breakable;  // 可破坏高台（被击中 3 次坍塌，站上去俯射有高台增益）
-        public bool lowWall;    // 矮墙 / 掩体（v4.8）：实心、半高、可站立，挡双方子弹；玩家子弹也会被挡
+        public bool lowWall;    // 矮墙 / 掩体（v4.8，v4.9 调整）：实心、半高、可站立；只挡敌方子弹（玩家子弹穿过），可被近战怪拆掉
 
         /// <summary>普通单向薄平台：topY 是顶面高度。</summary>
         public static PlatformSpec Thin(float centerX, float topY, float width)
@@ -42,7 +42,7 @@ namespace EmberCorridor
             };
         }
 
-        /// <summary>矮墙 / 掩体（v4.8）：坐在地面上的半高实心块，顶面 topY、宽 width；挡敌方子弹，也挡玩家子弹。</summary>
+        /// <summary>矮墙 / 掩体（v4.8，v4.9 调整）：坐在地面上的半高实心块，顶面 topY、宽 width；只挡敌方子弹，可被近战怪拆掉。</summary>
         public static PlatformSpec LowWall(float centerX, float topY, float width)
         {
             return new PlatformSpec
@@ -370,7 +370,7 @@ namespace EmberCorridor
 
             // 3 个遭遇战区：每个战区 2 波、从屏幕右侧进场，清空后放行；章节越高每波多 1 只
             // v4.8：先算战区，再按战区布置地形——每个战区固定包含：
-            //   1 个矮墙掩体（挡敌方子弹，也挡玩家子弹）+ 1 块薄平台 + 1 块可破坏高台 + 1 个可击落吊石 + 1 道地面缺口（危险区）
+            //   1 个矮墙掩体（只挡敌方子弹，可被近战怪拆掉）+ 1 块薄平台 + 1 块可破坏高台 + 1 个可击落吊石 + 1 道地面缺口（危险区）
             BuildAdvanceZones(d, ch, st, rng);
 
             const float gapWidth = 3.4f;
@@ -431,7 +431,7 @@ namespace EmberCorridor
             d.platforms.Add(PlatformSpec.Thin(5f, 2.2f, 4.8f));
             d.platforms.Add(PlatformSpec.Thin(21f, 2.2f, 4.8f));
             d.platforms.Add(PlatformSpec.High(13f, 4.0f, 4.2f));
-            // v4.8：右侧矮墙掩体（玩家出生点右前方，可挡右侧射手的子弹）+ 右上方可击落吊石
+            // v4.8：右侧矮墙掩体（玩家出生点右前方，只挡右侧射手的子弹，可被近战怪拆掉）+ 右上方可击落吊石
             d.platforms.Add(PlatformSpec.LowWall(18f, 1.4f, 2.2f));
             d.dropRocks.Add(new DropRockSpec { x = 24f, topY = 4.8f });
             return d;

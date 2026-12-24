@@ -1090,7 +1090,7 @@ namespace EmberCorridor
                 _meleeWindup -= dt;
                 if (_meleeWindup > 0f) return;
 
-                // 前摇结束：玩家仍站在出手距离内才真正造成伤害
+                // 前摇结束：玩家仍站在出手距离内才真正造成伤害；否则若面前是矮墙就拆墙（v4.9）
                 _meleeWindupTotal = 0f;
                 if (InMeleeRange(player, MeleeHitBonus))
                 {
@@ -1100,7 +1100,17 @@ namespace EmberCorridor
                 }
                 else
                 {
-                    _meleeCd = MeleeWhiffRecover;   // 玩家躲开了：挥空，短暂停顿后重新追击
+                    LowWall wall = !IsBoss ? CheckLowWallAhead(_facing) : null;
+                    if (wall != null)
+                    {
+                        // 近战怪拆矮墙：默认 2 次命中拆掉，拆除后继续追击
+                        wall.TakeMeleeHit();
+                        _meleeCd = _meleeInterval / atkMul;
+                    }
+                    else
+                    {
+                        _meleeCd = MeleeWhiffRecover;   // 玩家躲开了：挥空，短暂停顿后重新追击
+                    }
                 }
                 return;
             }
@@ -1108,7 +1118,9 @@ namespace EmberCorridor
             if (_meleeCd > 0f) return;               // 攻击间隔中：贴身也不会掉血
             if (IsBoss && (_bossState != BossState.Idle || _untargetable || _barBreakTimer > 0f)) return;   // Boss 招式 / 硬直 / 隐匿期间不另外起手近战
 
-            if (InMeleeRange(player, MeleeReachBonus))
+            // v4.9：玩家在近战范围，或面前有矮墙（近战怪拆墙）→ 进入前摇
+            bool wallAhead = !IsBoss && CheckLowWallAhead(_facing) != null;
+            if (InMeleeRange(player, MeleeReachBonus) || wallAhead)
             {
                 _meleeWindupTotal = _meleeWindupTime / atkMul;
                 _meleeWindup = _meleeWindupTotal;
@@ -1243,7 +1255,14 @@ namespace EmberCorridor
                 float playerFeetY = player.transform.position.y - PlayerController.Height * 0.5f;
                 bool playerBelow = playerFeetY < feetY - 0.35f;   // 玩家在怪物下方的低层
 
-                // v4.8：前方是矮墙 / 掩体（实心、有 GroundMarker）→ 跳过去，不会顶在墙前原地踏步
+                // v4.9：前方是矮墙 / 掩体 → 停在墙前用近战攻击拆墙（前摇 / 结算在 UpdateMeleeAttack），拆掉后继续追击
+                if (CheckLowWallAhead(dir) != null)
+                {
+                    v.x = 0f;
+                    _rb.SetVelocity(v);
+                    return;
+                }
+                // 其他实心阻挡（理论上只剩边界挡板等无 GroundMarker 的物体）仍按旧逻辑跳过
                 if (_jumpTimer <= 0f && CheckWallAhead(dir))
                 {
                     LaunchJump(dir, 3.6f, 0.55f, false, ref v);
@@ -1995,6 +2014,40 @@ namespace EmberCorridor
         {
             Vector2 p = Center + new Vector2(dir * (Width * 0.5f + 0.22f), 0f);
             return OverlapGround(p, 0.20f) != null;
+        }
+
+        /// <summary>
+        /// 前方是否有矮墙 / 掩体挡路（v4.9：可被近战拆掉）。
+        /// 已经站在矮墙顶面（墙顶不高于脚底 0.25 格）时不算挡路。
+        /// </summary>
+        private LowWall CheckLowWallAhead(int dir)
+        {
+            Vector2 p = Center + new Vector2(dir * (Width * 0.5f + 0.35f), 0f);
+            float feetY = Center.y - Height * 0.5f;
+            int n = Physics2D.OverlapCircleNonAlloc(p, 0.34f, _probe);
+            if (n < _probe.Length)
+            {
+                for (int i = 0; i < n; i++)
+                {
+                    LowWall wall = LowWall.FromCollider(_probe[i]);
+                    if (wall != null && !wall.Broken && IsWallBlocking(wall, feetY)) return wall;
+                }
+                return null;
+            }
+            // 缓冲区被填满：回退全量查询
+            Collider2D[] all = Physics2D.OverlapCircleAll(p, 0.34f);
+            for (int i = 0; i < all.Length; i++)
+            {
+                LowWall wall = LowWall.FromCollider(all[i]);
+                if (wall != null && !wall.Broken && IsWallBlocking(wall, feetY)) return wall;
+            }
+            return null;
+        }
+
+        private static bool IsWallBlocking(LowWall wall, float feetY)
+        {
+            Collider2D wc = wall.GetComponent<Collider2D>();
+            return wc == null || wc.bounds.max.y > feetY + 0.25f;
         }
 
         private bool HasGroundBelow(float x, float fromY, float distance)

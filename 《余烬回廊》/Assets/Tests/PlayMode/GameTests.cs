@@ -6612,10 +6612,10 @@ namespace EmberCorridor.Tests
         }
 
         // ==================================================================
-        // 103. v4.8 掩体：实心掩体（矮墙 / 可破坏高台）挡敌方子弹；矮墙也挡玩家子弹
+        // 103. v4.9 掩体：矮墙 / 可破坏高台挡敌方子弹；矮墙只挡敌方子弹，玩家子弹穿过
         // ==================================================================
         [UnityTest]
-        public IEnumerator Terrain_SolidCover_BlocksEnemyBullets_And_LowWallBlocksPlayerBullets()
+        public IEnumerator Terrain_SolidCover_BlocksEnemyBullets_LowWallPassesPlayerBullets()
         {
             yield return Boot();
             _gm.StartLevel(LevelDatabase.IndexOf(0, 1));   // 1-2（推进关：带矮墙 / 高台 / 吊石）
@@ -6655,7 +6655,7 @@ namespace EmberCorridor.Tests
             foreach (Projectile pj in Object.FindObjectsOfType<Projectile>()) Object.Destroy(pj.gameObject);
             yield return null;
 
-            // 3) 玩家子弹从矮墙左侧水平射向墙 → 被挡下，墙后敌人不掉血
+            // 3) 玩家子弹从矮墙左侧水平射向墙 → 穿过矮墙命中墙后敌人（v4.9：矮墙只挡敌方子弹）
             Enemy behind = Enemy.Spawn(EnemyKind.Shooter, new Vector2(wx + 2.6f, 0f));
             behind.Health.Init(100f);
             Rigidbody2D brb = behind.GetComponent<Rigidbody2D>();
@@ -6666,7 +6666,12 @@ namespace EmberCorridor.Tests
             WeaponDef musket = WeaponDatabase.Guns[1];
             Projectile.Launch(musket, new Vector2(wx - 2.0f, 0.8f), Vector2.right, false);
             yield return new WaitForSeconds(0.5f);
-            Assert.AreEqual(100f, behind.Health.currentHp, 0.01f, "矮墙应挡下玩家子弹（需要跳上墙顶或绕侧）");
+            Assert.Less(behind.Health.currentHp, 99f, "矮墙不挡玩家子弹，墙后敌人应被命中（v4.9）");
+            Assert.AreEqual(100f - musket.damage, behind.Health.currentHp, 0.5f, "玩家子弹穿过矮墙造成完整伤害");
+            LowWall coverWall = null;
+            foreach (LowWall lw in LowWall.All) if (Mathf.Abs(lw.transform.position.x - wx) < 0.05f) coverWall = lw;
+            Assert.IsNotNull(coverWall, "玩家子弹不应损坏或移除矮墙");
+            Assert.AreEqual(LowWall.DefaultHits, coverWall.hitsLeft, "矮墙耐久只受近战攻击影响");
 
             // 4) 可破坏高台同样挡敌方子弹（从高台上方向下射来的子弹被挡下）
             float hx = high.x, hTop = high.y + high.height * 0.5f;
@@ -6676,10 +6681,11 @@ namespace EmberCorridor.Tests
         }
 
         // ==================================================================
-        // 104. v4.8 矮墙：近战怪跳过矮墙继续追击；玩家可以站上矮墙顶面（高地档位 1）
+        // 104. v4.9 矮墙：可被近战怪拆掉（走到墙前蓄力攻击，2 次命中后拆除并继续追击）；
+        //      玩家可以站上矮墙顶面（高地档位 1）
         // ==================================================================
         [UnityTest]
-        public IEnumerator Terrain_LowWall_EnemyJumpsOver_And_PlayerStandsOnTop()
+        public IEnumerator Terrain_LowWall_EnemyBreaksIt_And_PlayerStandsOnTop()
         {
             yield return Boot();
             _gm.StartLevel(LevelDatabase.IndexOf(0, 1));
@@ -6688,39 +6694,65 @@ namespace EmberCorridor.Tests
             Enemy.DestroyAll();
             yield return null;
             LevelDef def = _gm.Level.Def;
-            PlatformSpec wall = null;
-            foreach (PlatformSpec pl in def.platforms) if (pl.lowWall) { wall = pl; break; }
-            Assert.IsNotNull(wall, "推进关应有矮墙掩体");
-            float wx = wall.x, topY = wall.height;
+            PlatformSpec wallSpec = null;
+            foreach (PlatformSpec pl in def.platforms) if (pl.lowWall) { wallSpec = pl; break; }
+            Assert.IsNotNull(wallSpec, "推进关应有矮墙掩体");
+            float wx = wallSpec.x, topY = wallSpec.height;
 
             PlayerController p = PlayerController.Instance;
             Rigidbody2D prb = p.GetComponent<Rigidbody2D>();
-            p.transform.position = new Vector3(wx + 2.6f, PlayerController.Height * 0.5f + 0.03f, 0f);
-            prb.SetVelocity(Vector2.zero);
-            yield return new WaitForSeconds(0.25f);
-            Enemy rusher = Enemy.Spawn(EnemyKind.Rusher, new Vector2(wx - 2.6f, 0f));
-            yield return null;
-            float t0 = Time.time;
-            bool crossed = false;
-            while (Time.time - t0 < 5f)
-            {
-                p.Health.Heal(100f);
-                if (rusher != null && rusher.IsAlive && rusher.transform.position.x > wx + 1.2f && rusher.transform.position.y < 1.5f)
-                {
-                    crossed = true;
-                    break;
-                }
-                yield return null;
-            }
-            Assert.IsTrue(crossed, "近战怪应跳过矮墙继续追击（不会被矮墙卡住）");
 
-            // 玩家站上矮墙顶面
+            // ---- 玩家站上矮墙顶面 ----
             p.transform.position = new Vector3(wx, topY + PlayerController.Height * 0.5f + 0.03f, 0f);
             prb.SetVelocity(Vector2.zero);
             yield return new WaitForSeconds(0.3f);
             Assert.IsTrue(p.IsGrounded && p.OnLowWall, "玩家应能站上矮墙顶面");
             Assert.AreEqual(1, p.HighGroundTier, "矮墙顶面 = 高地档位 1");
             Assert.IsTrue(p.OnElevatedPlatform, "矮墙顶面属于高地平台");
+
+            // ---- 近战怪走到墙前拆墙：2 次近战命中后拆除，然后越过矮墙继续追击 ----
+            p.Health.Init(100f);
+            p.transform.position = new Vector3(wx + 2.8f, PlayerController.Height * 0.5f + 0.03f, 0f);
+            prb.SetVelocity(Vector2.zero);
+            yield return new WaitForSeconds(0.25f);
+
+            LowWall wall = null;
+            foreach (LowWall w in LowWall.All) if (Mathf.Abs(w.transform.position.x - wx) < 0.05f) wall = w;
+            Assert.IsNotNull(wall, "关卡应生成矮墙组件");
+            Assert.AreEqual(LowWall.DefaultHits, wall.hitsLeft, "矮墙初始耐久 2 次近战命中");
+
+            Enemy rusher = Enemy.Spawn(EnemyKind.Rusher, new Vector2(wx - 2.6f, 0f));
+            yield return null;
+            float t0 = Time.time;
+            bool windupSeen = false, firstHitSeen = false, crossed = false, stoppedAtWall = false;
+            while (Time.time - t0 < 8f)
+            {
+                p.Health.Heal(100f);
+                if (rusher != null && rusher.IsAlive)
+                {
+                    if (rusher.IsMeleeWindingUp) windupSeen = true;
+                    if (wall != null && wall.hitsLeft < LowWall.DefaultHits) firstHitSeen = true;
+                    if (rusher.transform.position.x < wx - 1.0f && Mathf.Abs(rusher.GetComponent<Rigidbody2D>().GetVelocity().x) < 0.1f)
+                        stoppedAtWall = true;
+                    if (wall == null || wall.Broken || wall.hitsLeft <= 0)
+                    {
+                        if (rusher.transform.position.x > wx + 1.2f && rusher.transform.position.y < 1.5f)
+                        {
+                            crossed = true;
+                            break;
+                        }
+                    }
+                }
+                yield return null;
+            }
+            Assert.IsTrue(stoppedAtWall, "近战怪应停在矮墙前（不会直接跳过 / 卡在墙前原地踏步）");
+            Assert.IsTrue(windupSeen, "近战怪拆墙前应先进入近战前摇（可读 / 可打断）");
+            Assert.IsTrue(firstHitSeen, "近战前摇结束后应打掉矮墙 1 点耐久");
+            Assert.IsTrue(crossed, "矮墙被拆掉后近战怪应越过原墙位置继续追击");
+            Assert.IsTrue(wall == null || wall.Broken, "矮墙应在第 2 次近战命中后被拆除");
+            int remainingWalls = 0;
+            foreach (LowWall lw in LowWall.All) if (lw != null) remainingWalls++;
+            Assert.AreEqual(2, remainingWalls, "1-2 共 3 面矮墙，拆掉 1 面后应剩 2 面（被拆的墙从场景列表移除）");
         }
 
         // ==================================================================
@@ -6838,6 +6870,68 @@ namespace EmberCorridor.Tests
             bool arenaLow = false;
             foreach (PlatformSpec pl in arena.platforms) if (pl.lowWall) arenaLow = true;
             Assert.IsTrue(arenaLow && arena.dropRocks.Count >= 1, "挑战竞技场应有矮墙与吊石");
+        }
+
+        // ==================================================================
+        // 107. v4.9 修复：玩家贴着矮墙一直按 D 起跳不再卡墙（玩家与平台统一零摩擦材质）
+        // ==================================================================
+        [UnityTest]
+        public IEnumerator Terrain_LowWall_PlayerJumpsOver_WhileHoldingRight()
+        {
+            yield return Boot();
+            _gm.StartLevel(LevelDatabase.IndexOf(0, 1));
+            yield return null;
+            _gm.Level.CancelPendingSpawns();
+            Enemy.DestroyAll();
+            yield return null;
+            LevelDef def = _gm.Level.Def;
+            PlatformSpec wallSpec = null;
+            foreach (PlatformSpec pl in def.platforms) if (pl.lowWall) { wallSpec = pl; break; }
+            Assert.IsNotNull(wallSpec, "推进关应有矮墙掩体");
+            float wx = wallSpec.x, halfW = wallSpec.width * 0.5f;
+
+            PlayerController p = PlayerController.Instance;
+            Rigidbody2D prb = p.GetComponent<Rigidbody2D>();
+            Assert.IsTrue(prb.sharedMaterial != null && Mathf.Abs(prb.sharedMaterial.friction) < 0.0001f,
+                "玩家刚体应使用零摩擦材质，避免贴墙起跳被墙面摩擦削掉上升速度");
+
+            // 贴墙左侧站好
+            p.Health.Init(100f);
+            p.transform.position = new Vector3(wx - halfW - PlayerController.Width * 0.5f - 0.02f, PlayerController.Height * 0.5f + 0.02f, 0f);
+            prb.SetVelocity(Vector2.zero);
+            yield return new WaitForSeconds(0.25f);
+            Assert.IsTrue(p.IsGrounded, "玩家应站在矮墙左侧地面");
+
+            // 关闭控制器 Update，用固定速度模拟「一直按住 D」：先顶着墙 0.15 秒，再按跳跃并持续向右推
+            p.enabled = false;
+            float t0 = Time.time;
+            bool jumped = false;
+            bool cleared = false;
+            while (Time.time - t0 < 2.5f)
+            {
+                float vy = prb.GetVelocity().y;
+                if (!jumped && Time.time - t0 > 0.15f)
+                {
+                    vy = p.jumpSpeed;
+                    jumped = true;
+                }
+                prb.SetVelocity(new Vector2(p.moveSpeed, vy));
+                Vector3 pos = p.transform.position;
+                if (jumped && pos.x > wx + halfW + 0.35f && pos.y < 1.2f)
+                {
+                    cleared = true;
+                    break;
+                }
+                yield return new WaitForFixedUpdate();
+            }
+            yield return null;
+            Vector3 finalPos = p.transform.position;
+            p.enabled = true;
+            yield return null;
+            Assert.IsTrue(cleared, "贴着矮墙按住 D 起跳应越过矮墙继续向右（不应卡在墙边），实际 x=" + finalPos.x.ToString("0.00")
+                + "，墙左缘 " + (wx - halfW).ToString("0.00") + "，y=" + finalPos.y.ToString("0.00"));
+            Assert.Greater(finalPos.x, wx + halfW + 0.2f, "玩家应到达矮墙右侧");
+            Assert.Greater(finalPos.y, 0.2f, "玩家越过矮墙后应站在地面 / 平台上，没有掉出地图");
         }
     }
 }

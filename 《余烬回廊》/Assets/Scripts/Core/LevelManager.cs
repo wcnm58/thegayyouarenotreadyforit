@@ -36,6 +36,21 @@ namespace EmberCorridor
         private float _runtimeDmgMul = 1f;
         private int _survivalWave;
 
+        // v4.9：平台 / 墙体统一使用零摩擦物理材质。默认摩擦（0.4）会让玩家贴着矮墙按方向键起跳时被墙面的切向摩擦
+        // 削掉上升速度，表现为「一直按 D 卡在矮墙边跳不上去」。玩家刚体同样使用零摩擦材质，双方摩擦合并为 0。
+        private static PhysicsMaterial2D _noFriction;
+        public static PhysicsMaterial2D NoFrictionMaterial
+        {
+            get
+            {
+                if (_noFriction == null)
+                {
+                    _noFriction = new PhysicsMaterial2D("NoFriction") { friction = 0f, bounciness = 0f };
+                }
+                return _noFriction;
+            }
+        }
+
         // ---- 出怪门槛：刚进关卡不出怪，玩家向右走出一段距离后才开始出怪 ----
         /// <summary>玩家相对出生点向右走多远（格）才触发敌潮。</summary>
         public const float SpawnUnlockDistance = 3f;
@@ -221,6 +236,7 @@ namespace EmberCorridor
             if (SpellWorld.Instance != null) SpellWorld.Instance.Clear();
             Enemy.DestroyAll();
             BreakablePlatform.ClearAll();
+            LowWall.ClearAll();
             DropRock.ClearAll();
 
             if (_root != null) Destroy(_root);
@@ -297,6 +313,7 @@ namespace EmberCorridor
 
                 BoxCollider2D col = go.AddComponent<BoxCollider2D>();
                 col.size = Vector2.one;   // 根物体 scale = (width, height)
+                col.sharedMaterial = NoFrictionMaterial;   // v4.9：零摩擦，贴墙起跳不会被墙面摩擦卡住
 
                 if (s.oneWay)
                 {
@@ -320,10 +337,12 @@ namespace EmberCorridor
                 }
                 else if (s.lowWall)
                 {
-                    // v4.8：矮墙 / 掩体——挡敌方子弹，也挡玩家子弹（需要跳上墙顶或绕侧射击）
+                    // v4.9：矮墙 / 掩体——只挡敌方子弹（玩家子弹穿过），可被近战怪拆掉（默认 2 次近战命中）
                     SolidCover cover = go.AddComponent<SolidCover>();
                     cover.blockEnemyBullets = true;
-                    cover.blockPlayerBullets = true;
+                    cover.blockPlayerBullets = false;
+                    LowWall wall = go.AddComponent<LowWall>();
+                    wall.Init(color);
                 }
             }
         }
@@ -343,6 +362,7 @@ namespace EmberCorridor
                 go.transform.position = new Vector3(side == 0 ? -0.3f : def.width + 0.3f, h * 0.5f - 2f, 0f);
                 BoxCollider2D col = go.AddComponent<BoxCollider2D>();
                 col.size = new Vector2(0.6f, h);
+                col.sharedMaterial = NoFrictionMaterial;
             }
         }
 

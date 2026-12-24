@@ -8,6 +8,7 @@ namespace EmberCorridor
     /// - 跳跃：单段跳 + 土狼时间（走出平台边缘后仍可跳）+ 输入缓冲 + 可变跳高（提前松手跳得低）
     /// - 冲刺：地面一次 / 空中一次，落地重置；起手 0.16 秒无敌帧
     /// - 射击时移速 ×0.75；朝面朝反方向移动时再 ×0.82（v4.7：原 −30% / ×0.78）
+    /// - v4.9：刚体使用零摩擦物理材质，贴着矮墙 / 墙体按方向键起跳不会被墙面摩擦削掉上升速度（修复卡墙）
     /// 瞄准与开火在 PlayerShooter，法术在 SpellCaster，血量在 Health。
     ///
     /// 已修掉的常见坑：
@@ -51,7 +52,7 @@ namespace EmberCorridor
         public bool OnBreakablePlatform { get { return IsGrounded && _groundBreakable != null; } }
         /// <summary>站在单向薄平台上（高地：俯射 +15%）。</summary>
         public bool OnThinPlatform { get { return IsGrounded && _groundOneWay && _groundBreakable == null; } }
-        /// <summary>站在矮墙 / 掩体顶面（高地：俯射 +15%；矮墙本身挡双方子弹）。</summary>
+        /// <summary>站在矮墙 / 掩体顶面（高地：俯射 +15%；矮墙只挡敌方子弹，可被近战怪拆掉）。</summary>
         public bool OnLowWall { get { return IsGrounded && _groundLowWall; } }
         /// <summary>站在任意高处平台（薄平台 / 可破坏高台 / 矮墙顶）：朝下射击触发高地优势。</summary>
         public bool OnElevatedPlatform { get { return OnBreakablePlatform || OnThinPlatform || OnLowWall; } }
@@ -105,6 +106,17 @@ namespace EmberCorridor
         private Vector3 _lastSafePosition;
         public Vector3 LastSafePosition { get { return _lastSafePosition; } }
 
+        private static PhysicsMaterial2D _noFriction;
+        /// <summary>零摩擦材质：与平台 / 墙体的零摩擦材质合并后摩擦为 0，贴墙起跳不会被墙面摩擦卡住（v4.9）。</summary>
+        private static PhysicsMaterial2D NoFrictionMaterial
+        {
+            get
+            {
+                if (_noFriction == null) _noFriction = new PhysicsMaterial2D("PlayerNoFriction") { friction = 0f, bounciness = 0f };
+                return _noFriction;
+            }
+        }
+
         private readonly Collider2D[] _groundHits = new Collider2D[8];
         // 当前被玩家忽略碰撞的单向平台（薄平台 / 可破坏高台），用于从下方穿过、不挂边
         private readonly HashSet<Collider2D> _ignoredOneWay = new HashSet<Collider2D>();
@@ -140,6 +152,7 @@ namespace EmberCorridor
                 _rb.freezeRotation = true;
                 _rb.collisionDetectionMode = CollisionDetectionMode2D.Continuous;
                 _rb.interpolation = RigidbodyInterpolation2D.Interpolate;
+                _rb.sharedMaterial = NoFrictionMaterial;   // v4.9：零摩擦，避免贴墙起跳被摩擦卡住
             }
         }
 
@@ -515,8 +528,7 @@ namespace EmberCorridor
             if (c.bounds.max.y > feetY + 0.14f) return false;
             bp = c.GetComponent<BreakablePlatform>();
             _groundOneWay = bp != null || c.GetComponent<PlatformEffector2D>() != null;
-            SolidCover cover = c.GetComponent<SolidCover>();
-            _groundLowWall = cover != null && cover.blockPlayerBullets;
+            _groundLowWall = c.GetComponent<LowWall>() != null;
             return true;
         }
 

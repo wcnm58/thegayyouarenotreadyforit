@@ -592,7 +592,7 @@ namespace EmberCorridor
                     return true;
                 }
 
-                // v4.8：矮墙 / 掩体挡玩家子弹（需要跳上墙顶或绕侧射击）；抛物线投掷物按落点结算
+                // 玩家子弹掩体判定（v4.9：矮墙已改为只挡敌方子弹，blockPlayerBullets 目前没有地形开启，保留通用分支）
                 SolidCover playerCover = col.GetComponent<SolidCover>();
                 if (playerCover != null && playerCover.blockPlayerBullets)
                 {
