@@ -1236,7 +1236,7 @@ namespace EmberCorridor
             Frame(new Rect(rightX, p3, rightW, 64f), new Color(0.16f, 0.20f, 0.26f, 1f));
             Label(new Rect(rightX + 14f, p3 + 6f, rightW - 28f, 18f), "· 3 章 × 7 关全部开放，点击任意关卡即可进入体验", 11, ColDim);
             Label(new Rect(rightX + 14f, p3 + 24f, rightW - 28f, 18f), "· 军械升级：用武器 / 法术碎片 + 强化石解锁并强化每种武器与法术", 11, ColDim);
-            Label(new Rect(rightX + 14f, p3 + 42f, rightW - 28f, 18f), "· 天赋树：提升武器栏位（满级 3+3）、最大血量（满级 300）与掉落数量（满级翻倍）", 11, ColDim);
+            Label(new Rect(rightX + 14f, p3 + 42f, rightW - 28f, 18f), "· 天赋树：提升武器栏位（满级 3+3）、符石槽位（满级 6 槽）、最大血量（满级 300）与掉落数量（满级翻倍）", 11, ColDim);
 
             // 底部操作提示
             Label(new Rect(0f, 684f, vw, 26f),
@@ -1400,7 +1400,7 @@ namespace EmberCorridor
         }
 
         // ==================================================================
-        // 天赋树：武器栏位 / 最大血量 / 掉落数量
+        // 天赋树：武器栏位 / 符石槽位 / 最大血量 / 掉落数量
         // ==================================================================
         private void DrawTalentScreen(GameManager gm, float vw, float vh)
         {
@@ -1421,25 +1421,29 @@ namespace EmberCorridor
                 return;
             }
             Label(new Rect(0f, 6f, vw, 44f), "天 赋 树", 32, ColGold, TextAnchor.MiddleCenter);
-            Label(new Rect(0f, 50f, vw, 24f), "通关获得天赋点：首领关每次 +2 · 困难模式任意关卡每次 +1（首领 +2）· 普通关仅首次 +1 · 可提升武器栏位、最大血量与掉落数量", 12, ColDim, TextAnchor.MiddleCenter);
+            Label(new Rect(0f, 50f, vw, 24f), "通关获得天赋点：首领关每次 +2 · 困难模式任意关卡每次 +1（首领 +2）· 普通关仅首次 +1 · 可提升武器栏位、符石槽位、最大血量与掉落数量", 12, ColDim, TextAnchor.MiddleCenter);
             Label(new Rect(vw - 240f, 24f, 210f, 34f), "天赋点  " + meta.talentPoints, 18, ColGreen, TextAnchor.MiddleRight);
 
-            TalentId[] ids = { TalentId.Loadout, TalentId.MaxHp, TalentId.DropRate };
+            TalentId[] ids = { TalentId.Loadout, TalentId.RuneSlot, TalentId.MaxHp, TalentId.DropRate };
             Color[] accents =
             {
                 new Color(0.94f, 0.77f, 0.54f, 1f),
+                new Color(0.62f, 0.56f, 0.90f, 1f),
                 new Color(0.84f, 0.38f, 0.34f, 1f),
                 new Color(0.56f, 0.80f, 0.56f, 1f)
             };
             string[] descs =
             {
                 "武器与法术栏位上限 +1：从 2 武器 + 2 法术提升为 3 武器 + 3 法术。\n对局中 1 / 2 / 3 选择当前模式下的栏位，Q 切换武器 / 法术。",
+                "符石槽位上限 +1：每级多镶嵌 1 颗强化符石（开局 3 槽 → 满级 6 槽）。\n在战前准备 / 符石仓库中镶嵌，满 6 槽可凑齐 6 件套。",
                 "每级最大生命 +50：100 → 150 → 200 → 250 → 300。",
                 "提高所有掉落数量：Lv1 为 ×1.5，Lv2 为 ×2（强化石、符石、武器 / 法术碎片均生效）。"
             };
 
-            float cardW = 336f, cardH = 430f, gap = 20f;
-            float x0 = vw * 0.5f - (cardW * 3f + gap * 2f) * 0.5f;
+            float gap = 16f;
+            float cardW = Mathf.Min(336f, (vw - 48f - gap * 3f) / 4f);
+            float cardH = 430f;
+            float x0 = vw * 0.5f - (cardW * 4f + gap * 3f) * 0.5f;
             float y = 140f;
             for (int k = 0; k < ids.Length; k++)
             {
@@ -1459,19 +1463,21 @@ namespace EmberCorridor
                 Label(new Rect(r.x, r.y + 62f, r.width, 24f), "Lv " + lv + " / " + maxLv + "    " + pips, 15, accents[k], TextAnchor.MiddleCenter);
 
                 float ty = r.y + 102f;
-                ty += LabelWrapped(r.x + 22f, ty, r.width - 44f, descs[k], 13, ColText, 10f);
-                Box(new Rect(r.x + 22f, r.y + 220f, r.width - 44f, 1f), new Color(0.22f, 0.26f, 0.33f, 1f));
-                LabelWrapped(r.x + 22f, r.y + 234f, r.width - 44f, maxed ? "已达到满级" : "当前效果：" + meta.TalentEffectText(id), 13, ColGoldLight, 6f);
+                ty += LabelWrapped(r.x + 18f, ty, r.width - 36f, descs[k], 13, ColText, 10f);
+                Box(new Rect(r.x + 18f, r.y + 228f, r.width - 36f, 1f), new Color(0.22f, 0.26f, 0.33f, 1f));
+                LabelWrapped(r.x + 18f, r.y + 242f, r.width - 36f, maxed ? "已达到满级" : "当前效果：" + meta.TalentEffectText(id), 13, ColGoldLight, 6f);
 
                 if (maxed)
                 {
-                    Button(new Rect(r.x + 22f, r.yMax - 70f, r.width - 44f, 46f), "已 满 级", false, 16);
+                    Button(new Rect(r.x + 18f, r.yMax - 70f, r.width - 36f, 46f), "已 满 级", false, 16);
                 }
                 else
                 {
                     string txt = "升级（" + cost + " 天赋点）";
-                    if (Button(new Rect(r.x + 22f, r.yMax - 70f, r.width - 44f, 46f), txt, meta.CanUpgradeTalent(id), 16,
-                        k == 0 ? new Color(0.66f, 0.54f, 0.34f, 1f) : (k == 1 ? new Color(0.56f, 0.30f, 0.28f, 1f) : new Color(0.32f, 0.50f, 0.34f, 1f))))
+                    Color btnCol = k == 0 ? new Color(0.66f, 0.54f, 0.34f, 1f)
+                                 : (k == 1 ? new Color(0.42f, 0.38f, 0.62f, 1f)
+                                 : (k == 2 ? new Color(0.56f, 0.30f, 0.28f, 1f) : new Color(0.32f, 0.50f, 0.34f, 1f)));
+                    if (Button(new Rect(r.x + 18f, r.yMax - 70f, r.width - 36f, 46f), txt, meta.CanUpgradeTalent(id), 16, btnCol))
                     {
                         gm.UpgradeTalent(id);
                         return;
@@ -1482,7 +1488,7 @@ namespace EmberCorridor
             }
 
             Label(new Rect(0f, 600f, vw, 22f),
-                "一周目 21 关首次通关共 24 天赋点（普通关 +1 · 首领关 +2）；之后只有首领关与困难模式关卡可重复获得（普通关重复通关不再给点）。整棵天赋树共需 " + MetaProgress.TalentTreeTotalCost + " 点，约可点满一半。",
+                "一周目 21 关首次通关共 24 天赋点（普通关 +1 · 首领关 +2）；之后只有首领关与困难模式关卡可重复获得（普通关重复通关不再给点）。整棵天赋树共需 " + MetaProgress.TalentTreeTotalCost + " 点，一周目约可点满四成。",
                 13, ColDim, TextAnchor.MiddleCenter);
             Label(new Rect(0f, 628f, vw, 22f),
                 meta.HardModeUnlocked
@@ -1903,7 +1909,7 @@ namespace EmberCorridor
                     return;
                 }
                 Label(new Rect(dx + 22f, bottom - 34f, detailW - 44f, 20f),
-                    "已解锁槽位 " + meta.EquippedCount + " / " + slots + " · 通关每章首领关多开 1 个槽位", 11, ColDim, TextAnchor.MiddleCenter);
+                    "已解锁槽位 " + meta.EquippedCount + " / " + slots + " · 天赋「符石槽位」可扩到 6 槽", 11, ColDim, TextAnchor.MiddleCenter);
             }
             else
             {

@@ -39,7 +39,7 @@ namespace EmberCorridor
     public static class SaveSystem
     {
         /// <summary>当前存档格式版本号。结构变化时 +1，并在 Migrate 中补充逐级迁移。</summary>
-        public const int CurrentVersion = 1;
+        public const int CurrentVersion = 2;
 
         public const string SaveFolderName = "Save";
         public const string SaveFileName = "save.json";
@@ -465,12 +465,23 @@ namespace EmberCorridor
         /// 旧版本存档迁移：把 fromVersion 的数据升级到 CurrentVersion 的结构。
         /// - v0 → v1：旧版是直接序列化的 MetaProgress（无版本号，来自 PlayerPrefs 或旧文件）。
         ///   新增字段（每把武器 / 法术的解锁与等级、天赋、困难模式、挑战记录等）由 Normalize 补齐默认值并夹取。
-        /// - 以后结构变化时：在此按版本逐级迁移（v1 → v2 → ...），不要改动旧分支的含义。
+        /// - v1 → v2：符石槽位的解锁方式从「每通关一章首领关 +1 槽」改为天赋「符石槽位」（每级 4 点，+1 槽，满级 3 级）。
+        ///   旧存档已按首领关开出的槽位折算成对应天赋等级（0..3），避免已有玩家丢失槽位；首领关通关记录本身保留。
+        /// - 以后结构变化时：在此按版本逐级迁移（v2 → v3 → ...），不要改动旧分支的含义。
         /// </summary>
         private static MetaProgress Migrate(int fromVersion, MetaProgress data)
         {
             if (data == null) return null;
-            // v0 → v1：字段结构兼容，由 Normalize 补齐 / 修正
+            if (fromVersion < 2)
+            {
+                int opened = 0;
+                for (int ch = 0; ch < LevelDatabase.ChapterCount; ch++)
+                {
+                    int bossIndex = LevelDatabase.IndexOf(ch, LevelDatabase.StagesPerChapter - 1);
+                    if (data.cleared != null && bossIndex >= 0 && bossIndex < data.cleared.Length && data.cleared[bossIndex]) opened++;
+                }
+                data.talentRuneSlot = Math.Min(MetaProgress.TalentRuneSlotMax, Math.Max(data.talentRuneSlot, opened));
+            }
             return data;
         }
 

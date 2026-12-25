@@ -10,7 +10,7 @@ namespace EmberCorridor
         Codex,        // 图鉴：武器 / 法术 / 怪物 / 首领 / 符石
         RuneWarehouse,// 主界面 → 符石仓库：查看已有符石、筛选排序与分解
         Upgrade,      // 军械库：解锁 / 升级每一把武器与每一个法术（碎片 + 强化石）
-        Talents,      // 天赋树：武器栏位 / 最大血量 / 掉落数量
+        Talents,      // 天赋树：武器栏位 / 符石槽位 / 最大血量 / 掉落数量
         Hub,          // 营地：选关 + 二周目困难模式开关 + 局外整备入口
         Prepare,      // 战前准备：选择 2 个武器栏位 + 2 个法术栏位 + 镶嵌强化符石后再开始
         Playing,      // 关卡 / 挑战进行中
@@ -220,7 +220,7 @@ namespace EmberCorridor
             EnterMenuLike(GameState.Upgrade);
         }
 
-        /// <summary>打开天赋树（武器栏位 / 最大血量 / 掉落数量）。</summary>
+        /// <summary>打开天赋树（武器栏位 / 符石槽位 / 最大血量 / 掉落数量）。</summary>
         public void OpenTalentScreen()
         {
             EnterMenuLike(GameState.Talents);
@@ -452,7 +452,7 @@ namespace EmberCorridor
             // - 普通模式首领关：每次通关 +2（可重复获取）
             // - 困难模式任意关卡：每次通关 +1（首领关 +2，可重复获取）
             // - 普通模式普通关：仅首次通关 +1；重复通关同一普通关不再获得天赋点
-            // 一周目首次通关 21 关仍共 24 点（18 普通关 ×1 + 3 首领关 ×2，约可点满一半天赋树）
+            // 一周目首次通关 21 关仍共 24 点（18 普通关 ×1 + 3 首领关 ×2，约可点满六成天赋树）
             LevelDef winDef = (CurrentLevelIndex >= 0 && CurrentLevelIndex < LevelDatabase.Levels.Length)
                 ? LevelDatabase.Levels[CurrentLevelIndex] : null;
             bool isBossStage = winDef != null && winDef.IsBossStage;

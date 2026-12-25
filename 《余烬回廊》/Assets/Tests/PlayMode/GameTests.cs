@@ -184,8 +184,10 @@ namespace EmberCorridor.Tests
             Assert.AreEqual(0.192f, lo.ExtraHitChance, 0.0005f, "紫连击 12% × 1.60 = 19.2%（2 件套为攻击套，不再叠加连击专属 2 件）");
             Assert.AreEqual(19.18f, RuneDatabase.ValueOf(RuneDatabase.DefOf("jiji"), (int)RuneRarity.Blue), 0.05f, "蓝急救 14 × 1.37 = 19.18");
 
-            // 通关第一章首领关 → 第 4 槽；再镶一颗紫灼痕 → 攻击类紫 + 3 件（仍只触发 2 件套）
-            m2.MarkCleared(LevelDatabase.IndexOf(0, 6));
+            // 天赋「符石槽位」升 1 级（4 天赋点）→ 第 4 槽；再镶一颗紫灼痕 → 攻击类紫 + 3 件（仍只触发 2 件套）
+            m2.talentPoints = 4;
+            Assert.IsTrue(m2.TryUpgradeTalent(TalentId.RuneSlot), "天赋「符石槽位」1 级花 4 天赋点");
+            Assert.AreEqual(0, m2.talentPoints);
             Assert.AreEqual(4, m2.UnlockedSlotCount);
             Assert.IsTrue(m2.AddStone(new RuneStone("zhuohen", (int)RuneRarity.Purple)));
             Assert.IsTrue(m2.EquipStone(4));
@@ -2420,7 +2422,9 @@ namespace EmberCorridor.Tests
             meta.MarkCleared(6);
             meta.MarkCleared(13);
             meta.MarkCleared(20);
-            Assert.AreEqual(6, meta.UnlockedSlotCount, "通关三章首领关后 6 槽全开");
+            Assert.AreEqual(3, meta.UnlockedSlotCount, "通关首领关不再直接开槽（仍为基础 3 槽）");
+            meta.talentRuneSlot = MetaProgress.TalentRuneSlotMax;
+            Assert.AreEqual(6, meta.UnlockedSlotCount, "天赋「符石槽位」满级后 6 槽全开");
 
             // 1) 白 / 绿 / 蓝不计件：6 颗蓝连击只给数值（到 75% 上限），三大类件数均为 0
             for (int i = 0; i < 6; i++) meta.AddStone(new RuneStone("lianji", (int)RuneRarity.Blue, true));
@@ -5309,27 +5313,44 @@ namespace EmberCorridor.Tests
         }
 
         // ==================================================================
-        // 83. 天赋树：整棵树 48 点 / 一周目 24 点（正好一半）；满级 300 血、3+3 栏位、掉落翻倍
+        // 83. 天赋树：整棵树 60 点 / 一周目 24 点（约四成）；满级 300 血、3+3 栏位、6 符石槽、掉落翻倍
         // ==================================================================
         [UnityTest]
         public IEnumerator TalentTree_Costs_HalfPerRun_AndEffects()
         {
             int totalCost = 0;
             foreach (int c in MetaProgress.TalentLoadoutCosts) totalCost += c;
+            foreach (int c in MetaProgress.TalentRuneSlotCosts) totalCost += c;
             foreach (int c in MetaProgress.TalentHpCosts) totalCost += c;
             foreach (int c in MetaProgress.TalentDropCosts) totalCost += c;
-            Assert.AreEqual(MetaProgress.TalentTreeTotalCost, totalCost, "整棵天赋树共 48 点");
+            Assert.AreEqual(MetaProgress.TalentTreeTotalCost, totalCost, "整棵天赋树共 60 点");
             int perRun = 18 * MetaProgress.TalentPointsNormalLevel + 3 * MetaProgress.TalentPointsBossLevel;
             Assert.AreEqual(24, perRun, "通关一周目 21 关共 24 点（普通关 +1 ×18 + 首领关 +2 ×3）");
-            Assert.AreEqual(MetaProgress.TalentTreeTotalCost, perRun * 2, "一周目天赋点正好是点满整棵树的一半");
+            Assert.Less(perRun, totalCost, "一周目 24 点不足以点满整棵树（60 点约四成）");
 
             MetaProgress m = new MetaProgress();
             Assert.AreEqual(100, m.MaxHp, "基础最大生命 100");
             Assert.AreEqual(2, m.LoadoutCapacity, "基础栏位 2");
+            Assert.AreEqual(3, m.UnlockedSlotCount, "基础符石槽位 3");
             Assert.AreEqual(1f, m.DropMultiplier, 0.0001f, "基础掉落倍率 ×1");
             Assert.IsFalse(m.CanUpgradeTalent(TalentId.MaxHp), "没有天赋点不能升级");
 
+            // 符石槽位天赋：每级固定 4 点，满级 3 级 → 6 槽（不再靠首领关解锁）
+            m.talentPoints = 3;
+            Assert.IsFalse(m.CanUpgradeTalent(TalentId.RuneSlot), "3 点不够升符石槽位（需 4 点）");
+            m.talentPoints = 4;
+            Assert.AreEqual(4, m.TalentNextCost(TalentId.RuneSlot), "符石槽位每级 4 天赋点");
+            Assert.IsTrue(m.TryUpgradeTalent(TalentId.RuneSlot));
+            Assert.AreEqual(4, m.UnlockedSlotCount, "符石槽位 1 级 → 4 槽");
+            m.talentPoints = 8;
+            Assert.IsTrue(m.TryUpgradeTalent(TalentId.RuneSlot));
+            Assert.IsTrue(m.TryUpgradeTalent(TalentId.RuneSlot));
+            Assert.AreEqual(6, m.UnlockedSlotCount, "符石槽位满级 3 级 → 6 槽");
+            Assert.AreEqual(0, m.TalentNextCost(TalentId.RuneSlot), "满级后不能再升");
+            Assert.IsFalse(m.TryUpgradeTalent(TalentId.MaxHp), "0 天赋点不能升级其他天赋");
+
             // 用一周目 24 点：最大血量 3 级（5+6+7=18）+ 掉落数量 1 级（6）= 24 点
+            m = new MetaProgress();
             m.talentPoints = perRun;
             Assert.IsTrue(m.TryUpgradeTalent(TalentId.MaxHp));
             Assert.IsTrue(m.TryUpgradeTalent(TalentId.MaxHp));
@@ -5338,16 +5359,18 @@ namespace EmberCorridor.Tests
             Assert.IsTrue(m.TryUpgradeTalent(TalentId.DropRate));
             Assert.AreEqual(1.5f, m.DropMultiplier, 0.0001f, "掉落 1 级 ×1.5");
             Assert.AreEqual(0, m.talentPoints, "24 点正好用完");
-            Assert.IsFalse(m.CanUpgradeTalent(TalentId.Loadout), "剩余天赋点不足（栏位需 8 点）");
+            Assert.IsFalse(m.CanUpgradeTalent(TalentId.RuneSlot), "剩余天赋点不足（符石槽位需 4 点）");
 
-            // 满级效果
+            // 满级效果（含符石槽位 6 槽）
             m.talentPoints = 100;
             while (m.TryUpgradeTalent(TalentId.MaxHp)) { }
             while (m.TryUpgradeTalent(TalentId.DropRate)) { }
+            while (m.TryUpgradeTalent(TalentId.RuneSlot)) { }
             Assert.IsTrue(m.TryUpgradeTalent(TalentId.Loadout));
             Assert.AreEqual(300, m.MaxHp, "满级最大生命 300");
             Assert.AreEqual(2f, m.DropMultiplier, 0.0001f, "满级掉落翻倍 ×2");
             Assert.AreEqual(3, m.LoadoutCapacity, "满级 3 武器 + 3 法术栏位");
+            Assert.AreEqual(6, m.UnlockedSlotCount, "满级 6 个符石槽位");
 
             // 局内生效：300 血、3 武器 + 3 法术、Q 切换武器 / 法术、数字键共用
             yield return Boot();
@@ -5528,7 +5551,7 @@ namespace EmberCorridor.Tests
             Assert.IsFalse(File.Exists(SaveSystem.TempPath), "临时文件写完后不残留");
             Assert.IsFalse(File.Exists(SaveSystem.BackupPath), "首次保存没有上一份备份");
             string mainText = File.ReadAllText(SaveSystem.SavePath);
-            StringAssert.Contains("\"version\": 1", mainText, "存档带版本号");
+            StringAssert.Contains("\"version\": " + SaveSystem.CurrentVersion, mainText, "存档带版本号");
             StringAssert.Contains("\"data\"", mainText, "存档包含进度数据");
             StringAssert.Contains("\"savedAtUtc\"", mainText, "存档带写入时间");
 
@@ -5600,6 +5623,7 @@ namespace EmberCorridor.Tests
             dirty.talentHp = 99;
             dirty.talentDrop = -1;
             dirty.talentLoadout = 7;
+            dirty.talentRuneSlot = 99;
             dirty.stones.Add(new RuneStone("not_a_rune", 4));          // 未知符石
             dirty.stones.Add(new RuneStone("lianji", 99));             // 稀有度越界
             dirty.stones.Add(new RuneStone("zaisheng", 4, true, 5f));  // 波动倍率越界
@@ -5622,6 +5646,7 @@ namespace EmberCorridor.Tests
             Assert.AreEqual(MetaProgress.TalentHpMax, loaded.talentHp);
             Assert.AreEqual(0, loaded.talentDrop);
             Assert.AreEqual(MetaProgress.TalentLoadoutMax, loaded.talentLoadout);
+            Assert.AreEqual(MetaProgress.TalentRuneSlotMax, loaded.talentRuneSlot, "符石槽位天赋越界夹回满级 3");
             Assert.AreEqual(2, loaded.stones.Count, "未知符石被移除");
             Assert.AreEqual("lianji", loaded.stones[0].id);
             Assert.AreEqual(4, loaded.stones[0].rarity, "稀有度夹回 0..4");
@@ -5635,6 +5660,22 @@ namespace EmberCorridor.Tests
             Assert.AreEqual(0, SaveSystem.LastRepairCount, "保存校验时数据已合法");
             SaveSystem.Load();
             Assert.AreEqual(0, SaveSystem.LastRepairCount, "合法存档读档不产生修复");
+
+            // v1 → v2 迁移：旧版「通关每章首领关多开 1 个符石槽」折算为「符石槽位」天赋等级（1 章首领 → 1 级 → 4 槽）
+            MetaProgress v1 = new MetaProgress();
+            v1.materials = 321;
+            v1.cleared[LevelDatabase.IndexOf(0, LevelDatabase.StagesPerChapter - 1)] = true;
+            v1.talentRuneSlot = 0;   // 旧版没有这个字段
+            v1.AddStone(new RuneStone("jiqu", (int)RuneRarity.Purple, true));
+            File.WriteAllText(SaveSystem.SavePath,
+                JsonUtility.ToJson(new SaveEnvelope { version = 1, savedAtUtc = "v1", data = v1 }, true));
+            if (File.Exists(SaveSystem.BackupPath)) File.Delete(SaveSystem.BackupPath);
+            MetaProgress fromV1 = SaveSystem.Load();
+            Assert.AreEqual(SaveLoadSource.Main, SaveSystem.LastLoadSource, "v1 存档可正常读取并迁移");
+            Assert.AreEqual(321, fromV1.materials, "v1 进度保留");
+            Assert.AreEqual(1, fromV1.talentRuneSlot, "旧版通关 1 章首领关 → 符石槽位天赋折算 1 级");
+            Assert.AreEqual(4, fromV1.UnlockedSlotCount, "迁移后仍保留 4 个符石槽（不丢失已开槽位）");
+            Assert.AreEqual(1, fromV1.EquippedCount, "迁移后已镶嵌符石保留");
 
             // 版本高于当前支持的存档：不直接读取，保留为损坏文件，回到全新进度
             File.WriteAllText(SaveSystem.SavePath,
@@ -5675,7 +5716,7 @@ namespace EmberCorridor.Tests
             Assert.IsTrue(migrated.cleared[0] && migrated.cleared[1]);
             Assert.AreEqual(1, migrated.stones.Count);
             Assert.IsTrue(File.Exists(SaveSystem.SavePath), "迁移后写入新的文件存档");
-            StringAssert.Contains("\"version\": 1", File.ReadAllText(SaveSystem.SavePath), "迁移后带版本号");
+            StringAssert.Contains("\"version\": " + SaveSystem.CurrentVersion, File.ReadAllText(SaveSystem.SavePath), "迁移后带版本号");
             Assert.IsFalse(PlayerPrefs.HasKey(SaveSystem.SaveKey), "迁移成功后删除旧 PlayerPrefs 键");
             Assert.IsNotEmpty(SaveSystem.LastLoadNotice);
             MetaProgress reloaded = SaveSystem.Load();
@@ -7273,6 +7314,66 @@ namespace EmberCorridor.Tests
             for (int i = 0; i < spawnPoints.Count; i++)
                 if (spawnPoints[i].x < _gm.Level.EncounterLockX - 3f) { hasInterior = true; break; }
             Assert.IsTrue(hasInterior, "应有敌人在战区内部（平台顶 / 破土点）出现，而不是全部从右侧挤进来");
+        }
+
+        // ==================================================================
+        // 111. v5.1 天赋「符石槽位」：每级 4 天赋点、+1 槽（3 → 6），满级 3 级；
+        //      不再靠通关首领关开槽；准备界面按新槽位放行；升级立即写档
+        // ==================================================================
+        [UnityTest]
+        public IEnumerator RuneSlotTalent_Costs4PerLevel_UnlocksUpToSixSlots()
+        {
+            yield return Boot();
+            MetaProgress meta = _gm.Meta;
+            Assert.AreEqual(0, meta.talentRuneSlot, "开局符石槽位天赋 0 级");
+            Assert.AreEqual(3, meta.UnlockedSlotCount, "开局 3 个符石槽");
+            Assert.AreEqual(4, meta.TalentNextCost(TalentId.RuneSlot), "符石槽位下一级需 4 天赋点");
+            Assert.AreEqual(3, meta.TalentMaxLevel(TalentId.RuneSlot), "符石槽位满级 3 级");
+            Assert.AreEqual("符石槽位", MetaProgress.TalentName(TalentId.RuneSlot));
+
+            // 通关三章首领关不再直接开槽
+            meta.MarkCleared(LevelDatabase.IndexOf(0, LevelDatabase.StagesPerChapter - 1));
+            meta.MarkCleared(LevelDatabase.IndexOf(1, LevelDatabase.StagesPerChapter - 1));
+            meta.MarkCleared(LevelDatabase.IndexOf(2, LevelDatabase.StagesPerChapter - 1));
+            Assert.AreEqual(3, meta.UnlockedSlotCount, "通关首领关不再直接开符石槽（只能靠天赋）");
+
+            // 3 点不够；4 点升 1 级 → 4 槽，扣点并立即写档
+            meta.talentPoints = 3;
+            Assert.IsFalse(_gm.UpgradeTalent(TalentId.RuneSlot), "3 天赋点不足以升级符石槽位（需 4 点）");
+            Assert.AreEqual(3, meta.UnlockedSlotCount);
+            meta.talentPoints = 4;
+            Assert.IsTrue(_gm.UpgradeTalent(TalentId.RuneSlot), "4 天赋点升级符石槽位 1 级");
+            Assert.AreEqual(0, meta.talentPoints, "升级扣 4 点");
+            Assert.AreEqual(4, meta.UnlockedSlotCount, "1 级 → 4 槽");
+            Assert.AreEqual(1, SaveSystem.Load().talentRuneSlot, "升级结果立即写入存档");
+
+            // 准备界面：4 槽可镶嵌第 4 颗，第 5 颗仍拒绝
+            for (int i = 0; i < 6; i++) meta.AddStone(new RuneStone("zhuohen", (int)RuneRarity.Purple));
+            _gm.RequestLevel(0);
+            yield return null;
+            Assert.AreEqual(GameState.Prepare, _gm.State);
+            Assert.IsTrue(_gm.TogglePrepStone(0));
+            Assert.IsTrue(_gm.TogglePrepStone(1));
+            Assert.IsTrue(_gm.TogglePrepStone(2));
+            Assert.IsTrue(_gm.TogglePrepStone(3), "4 槽已开：第 4 颗可镶嵌");
+            Assert.IsFalse(_gm.TogglePrepStone(4), "4 槽已满：第 5 颗不能镶嵌");
+            Assert.AreEqual(4, meta.EquippedCount);
+
+            // 升满 3 级 → 6 槽；第 5 / 6 颗可镶嵌，第 4 级不可再升
+            meta.talentPoints = 8;
+            Assert.IsTrue(_gm.UpgradeTalent(TalentId.RuneSlot), "4 点升 2 级 → 5 槽");
+            Assert.AreEqual(5, meta.UnlockedSlotCount);
+            Assert.IsTrue(_gm.UpgradeTalent(TalentId.RuneSlot), "4 点升 3 级 → 6 槽");
+            Assert.AreEqual(6, meta.UnlockedSlotCount, "满级 6 槽");
+            Assert.AreEqual(MetaProgress.TalentRuneSlotMax, meta.TalentLevel(TalentId.RuneSlot));
+            Assert.AreEqual(0, meta.TalentNextCost(TalentId.RuneSlot), "满级后没有下一级花费");
+            meta.talentPoints = 99;
+            Assert.IsFalse(_gm.UpgradeTalent(TalentId.RuneSlot), "满级后不能再升级");
+            Assert.IsTrue(_gm.TogglePrepStone(4), "6 槽已开：第 5 颗可镶嵌");
+            Assert.IsTrue(_gm.TogglePrepStone(5), "6 槽已开：第 6 颗可镶嵌");
+            Assert.AreEqual(6, meta.EquippedCount, "6 槽镶满");
+            Assert.AreEqual(6, SaveSystem.Load().UnlockedSlotCount, "重读存档仍为 6 槽");
+            StringAssert.Contains("符石槽位 6", meta.TalentEffectText(TalentId.RuneSlot));
         }
 
     }

@@ -3,12 +3,13 @@ using System.Collections.Generic;
 
 namespace EmberCorridor
 {
-    /// <summary>天赋树节点：武器栏位 / 最大血量 / 掉落数量。</summary>
+    /// <summary>天赋树节点：武器栏位 / 符石槽位 / 最大血量 / 掉落数量。</summary>
     public enum TalentId
     {
         Loadout = 0,   // 武器栏位：2 → 3（武器与法术栏位同时 +1）
         MaxHp = 1,     // 最大血量：100 → 300（每级 +50）
-        DropRate = 2   // 掉落数量：×1 → ×2（每级提高）
+        DropRate = 2,  // 掉落数量：×1 → ×2（每级提高）
+        RuneSlot = 3   // 符石槽位：3 → 6（每级 +1，共 3 级）
     }
 
         /// <summary>局外存档数据（强化石、武器碎片、法术碎片、天赋点、武器 / 法术解锁与升级、符石背包与镶嵌、通关记录、二周目困难模式）。</summary>
@@ -37,12 +38,14 @@ namespace EmberCorridor
         public const int TalentLoadoutMax = 1;    // 武器栏位天赋满级 1 级（2 → 3）
         public const int TalentHpMax = 4;         // 最大血量天赋满级 4 级（100 → 300）
         public const int TalentDropMax = 2;       // 掉落数量天赋满级 2 级（×1 → ×2）
-        // 天赋升级花费（按下一级等级计）：栏位 8；血量 5/6/7/8；掉落 6/8 —— 全树共 48 点
+        public const int TalentRuneSlotMax = 3;   // 符石槽位天赋满级 3 级（3 → 6 槽）
+        // 天赋升级花费（按下一级等级计）：栏位 8；符石槽位 4/4/4；血量 5/6/7/8；掉落 6/8 —— 全树共 60 点
         public static readonly int[] TalentLoadoutCosts = { 8 };
+        public static readonly int[] TalentRuneSlotCosts = { 4, 4, 4 };
         public static readonly int[] TalentHpCosts = { 5, 6, 7, 8 };
         public static readonly int[] TalentDropCosts = { 6, 8 };
-        /// <summary>整棵天赋树升满所需的总天赋点（48）；通关一周目 21 关共获得 24 点，正好约一半。</summary>
-        public const int TalentTreeTotalCost = 48;
+        /// <summary>整棵天赋树升满所需的总天赋点（60）；通关一周目 21 关共获得 24 点，约可点满四成。</summary>
+        public const int TalentTreeTotalCost = 60;
         /// <summary>
         /// 通关天赋点：普通关 +1、首领关 +2（一周目首次通关 18 + 6 = 24 点）。
         /// 重复通关规则：仅普通模式首领关与困难模式任意关卡可重复获得；普通模式普通关仅首次通关给点。
@@ -70,6 +73,7 @@ namespace EmberCorridor
         public int talentLoadout;
         public int talentHp;
         public int talentDrop;
+        public int talentRuneSlot;
 
         // ---- 二周目困难模式开关（通关全部 21 关后解锁）----
         public bool hardMode;
@@ -234,6 +238,7 @@ namespace EmberCorridor
             {
                 case TalentId.Loadout: return Math.Max(0, Math.Min(TalentLoadoutMax, talentLoadout));
                 case TalentId.MaxHp: return Math.Max(0, Math.Min(TalentHpMax, talentHp));
+                case TalentId.RuneSlot: return Math.Max(0, Math.Min(TalentRuneSlotMax, talentRuneSlot));
                 default: return Math.Max(0, Math.Min(TalentDropMax, talentDrop));
             }
         }
@@ -244,6 +249,7 @@ namespace EmberCorridor
             {
                 case TalentId.Loadout: return TalentLoadoutMax;
                 case TalentId.MaxHp: return TalentHpMax;
+                case TalentId.RuneSlot: return TalentRuneSlotMax;
                 default: return TalentDropMax;
             }
         }
@@ -254,6 +260,7 @@ namespace EmberCorridor
             {
                 case TalentId.Loadout: return TalentLoadoutCosts;
                 case TalentId.MaxHp: return TalentHpCosts;
+                case TalentId.RuneSlot: return TalentRuneSlotCosts;
                 default: return TalentDropCosts;
             }
         }
@@ -282,6 +289,7 @@ namespace EmberCorridor
             {
                 case TalentId.Loadout: talentLoadout++; break;
                 case TalentId.MaxHp: talentHp++; break;
+                case TalentId.RuneSlot: talentRuneSlot++; break;
                 default: talentDrop++; break;
             }
             return true;
@@ -311,6 +319,7 @@ namespace EmberCorridor
             {
                 case TalentId.Loadout: return "武器栏位";
                 case TalentId.MaxHp: return "最大血量";
+                case TalentId.RuneSlot: return "符石槽位";
                 default: return "掉落数量";
             }
         }
@@ -323,6 +332,8 @@ namespace EmberCorridor
                     return "武器 / 法术栏位 " + LoadoutCapacity + " → " + (TalentLevel(id) >= TalentLoadoutMax ? LoadoutCapacity : LoadoutCapacity + 1) + "（满级 3 武器 + 3 法术）";
                 case TalentId.MaxHp:
                     return "最大生命 " + MaxHp + " → " + (TalentLevel(id) >= TalentHpMax ? MaxHp : MaxHp + MaxHpPerTalent) + "（满级 300）";
+                case TalentId.RuneSlot:
+                    return "符石槽位 " + UnlockedSlotCount + " → " + (TalentLevel(id) >= TalentRuneSlotMax ? UnlockedSlotCount : UnlockedSlotCount + 1) + "（满级 6 槽）";
                 default:
                     return "掉落数量 ×" + DropMultiplier.ToString("0.##") + " → ×" + (TalentLevel(id) >= TalentDropMax ? DropMultiplier.ToString("0.##") : (TalentLevel(id) == 0 ? "1.5" : "2")) + "（满级翻倍）";
             }
@@ -355,17 +366,12 @@ namespace EmberCorridor
         // ------------------------------------------------------------------
         // 符石槽位与背包
         // ------------------------------------------------------------------
-        /// <summary>已解锁的符石槽位：开局 3 个；每通关一章首领关（1-7 / 2-7 / 3-7）各开 1 个，最多 6 个。</summary>
+        /// <summary>已解锁的符石槽位：开局 3 个；天赋「符石槽位」每级 +1（满级 3 级 → 6 个）。</summary>
         public int UnlockedSlotCount
         {
             get
             {
-                int n = RuneDatabase.BaseSlots;
-                for (int ch = 0; ch < LevelDatabase.ChapterCount; ch++)
-                {
-                    int bossIndex = LevelDatabase.IndexOf(ch, LevelDatabase.StagesPerChapter - 1);
-                    if (IsCleared(bossIndex)) n++;
-                }
+                int n = RuneDatabase.BaseSlots + TalentLevel(TalentId.RuneSlot);
                 if (n > RuneDatabase.MaxSlots) n = RuneDatabase.MaxSlots;
                 return n;
             }
@@ -812,6 +818,7 @@ namespace EmberCorridor
             talentLoadout = ClampRepair(talentLoadout, 0, TalentLoadoutMax, ref repairs);
             talentHp = ClampRepair(talentHp, 0, TalentHpMax, ref repairs);
             talentDrop = ClampRepair(talentDrop, 0, TalentDropMax, ref repairs);
+            talentRuneSlot = ClampRepair(talentRuneSlot, 0, TalentRuneSlotMax, ref repairs);
 
             // 武器 / 法术栏位：按当前容量与已解锁项整理（旧存档缺字段时回落到默认）
             List<int> oldWeaponLoadout = weaponLoadout;
