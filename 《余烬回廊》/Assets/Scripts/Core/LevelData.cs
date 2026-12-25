@@ -166,9 +166,13 @@ namespace EmberCorridor
         /// <summary>推进关的遭遇战区（防守 / 首领关为空）；spawns 为全部战区敌人的总数记录。</summary>
         public readonly List<ZoneSpec> zones = new List<ZoneSpec>();
 
-        // 难度缩放（按章节 / 关卡递增；1 = 初始值）
+        // 难度缩放（v5.2：逐关曲线，见 LevelDatabase.LevelEnemyHpMul / LevelEnemyDmgMul；1 = 初始值）
         public float enemyHpMul = 1f;
         public float enemyDmgMul = 1f;
+        /// <summary>首领本体血量倍率（v5.2 与杂兵分离：首领关的 enemyHpMul 只作用于召唤物 / 分身以外的杂兵，首领本体用本字段）。</summary>
+        public float bossHpMul = 1f;
+        /// <summary>首领本体伤害倍率（与 enemyDmgMul 分离，首领本体用本字段）。</summary>
+        public float bossDmgMul = 1f;
 
         // 推进型：到达 finishX 即通关
         public float finishX;
@@ -285,6 +289,47 @@ namespace EmberCorridor
             new Color(0.09f, 0.06f, 0.13f, 1f)
         };
 
+        // ------------------------------------------------------------------
+        // v5.2 难度曲线（21 关，下标 = chapter * 7 + stage）
+        // ------------------------------------------------------------------
+        // 参考玩家首周目流程：初始弓箭 + 火枪均摊升级（武器伤害倍率 1.06 → 1.54，约 3-2 前后满级），
+        // 符石 / 天赋增伤不计入（它们是这条曲线之上的缓冲）。逐关血量倍率 ≈ 0.75 ×（该关武器倍率 / 1-1 武器倍率）× 难度溢价，
+        // 让怪物成长（单只血量 ×2.05、关卡总耐久 ×3.56）略快于武器成长（×1.45）；每章内都有高峰与低谷（非线性）：
+        //   第一章 1-1 最轻 → 1-3 / 1-5 高峰 → 1-6 低谷 → 1-7 首领；
+        //   第二章 2-1 回落后爬升 → 2-3 高峰 → 2-4 / 2-5 回落 → 2-6 高峰 → 2-7 首领；
+        //   第三章 3-1 回落 → 3-3 高峰 → 3-4 / 3-5 回落 → 3-6 高峰 → 3-7 首领。
+        // 测算过程见 BalanceModel 与策划书 11.2（v5.2 难度曲线）。
+        public static readonly float[] LevelEnemyHpMul =
+        {
+            0.75f, 0.85f, 0.97f, 0.93f, 1.05f, 0.98f, 1.05f,   // 第一章（1-7 为首领关杂兵倍率；首领本体用 bossHpMul）
+            1.01f, 1.13f, 1.26f, 1.16f, 1.13f, 1.38f, 1.38f,   // 第二章
+            1.26f, 1.40f, 1.56f, 1.37f, 1.28f, 1.54f, 1.54f    // 第三章
+        };
+        public static readonly float[] LevelEnemyDmgMul =
+        {
+            0.85f, 0.93f, 1.03f, 1.00f, 1.09f, 1.04f, 1.09f,
+            1.06f, 1.16f, 1.25f, 1.18f, 1.16f, 1.34f, 1.34f,
+            1.25f, 1.36f, 1.47f, 1.34f, 1.27f, 1.46f, 1.46f
+        };
+        /// <summary>
+        /// 推进关三个战区的名册数量（v5.2 逐关指定；非推进关为 null）。
+        /// 第一章从 1-1 的 34 只（11 / 11 / 12）起步，逐关起伏：1-5 为本章高峰 44 只，1-6 回落至 39 只；
+        /// 第二章 41 → 45 → 49 → 45 → 52；第三章 49 → 53 → 57 → 52 → 59。
+        /// </summary>
+        private static readonly int[][] AdvanceZoneCounts =
+        {
+            new[] { 11, 11, 12 }, new[] { 12, 13, 13 }, new[] { 13, 14, 15 }, null, new[] { 14, 15, 15 }, new[] { 12, 13, 14 }, null,
+            new[] { 12, 14, 15 }, new[] { 13, 15, 17 }, new[] { 14, 16, 19 }, null, new[] { 13, 15, 17 }, new[] { 15, 17, 20 }, null,
+            new[] { 14, 16, 19 }, new[] { 15, 17, 21 }, new[] { 16, 19, 22 }, null, new[] { 15, 17, 20 }, new[] { 17, 20, 22 }, null
+        };
+
+        /// <summary>第 chapter 章第 stage 关的杂兵血量倍率（v5.2 逐关曲线）。</summary>
+        public static float EnemyHpMulOf(int chapter, int stage) { return LevelEnemyHpMul[IndexOf(chapter, stage)]; }
+        /// <summary>第 chapter 章第 stage 关的杂兵伤害倍率（v5.2 逐关曲线）。</summary>
+        public static float EnemyDmgMulOf(int chapter, int stage) { return LevelEnemyDmgMul[IndexOf(chapter, stage)]; }
+        /// <summary>推进关三个战区的名册数量（非推进关返回 null）。</summary>
+        public static int[] AdvanceZoneCountsOf(int chapter, int stage) { return AdvanceZoneCounts[IndexOf(chapter, stage)]; }
+
         public static readonly LevelDef[] Levels = BuildLevels();
 
         /// <summary>章节（0..2）第 stage（0..6）关在 Levels 里的下标。</summary>
@@ -352,8 +397,8 @@ namespace EmberCorridor
                 height = 18f,
                 playerStart = new Vector2(2f, 0f),
                 finishX = 72.5f,
-                enemyHpMul = 1f,
-                enemyDmgMul = 1f,
+                enemyHpMul = EnemyHpMulOf(0, 0),
+                enemyDmgMul = EnemyDmgMulOf(0, 0),
                 introHint = "站上平台朝下射击有高地优势（+15% 伤害）；可破坏高台更强（+25% 且装填更快）并能挡下敌方子弹；上升气流会托起你，荆棘丛会持续伤人。"
             };
 
@@ -383,7 +428,8 @@ namespace EmberCorridor
         }
 
         /// <summary>
-        /// 推进关的遭遇战区：3 个战区，每个战区一份固定名册（13 / 15 / 18 只，章节越高越多）。
+        /// 推进关的遭遇战区：3 个战区，每个战区一份固定名册（v5.2：每关数量由 LevelDatabase.AdvanceZoneCounts 逐关指定，
+        /// 1-1 为 11 / 11 / 12 共 34 只，后续关卡在 38–59 只之间起伏）。
         /// 不再按固定波次刷怪：由 LevelManager 按高峰 / 低谷节奏「整波同时刷出」，刷完并全部击杀后放行。
         /// 最后一区名册末尾 6 只是压力波（3 盾兵 + 3 冲锋兵）。全部敌人同时写入 def.spawns 作为总数记录。
         /// </summary>
@@ -393,7 +439,10 @@ namespace EmberCorridor
             float firstTrigger = d.playerStart.x + 3f;
             float lastLock = d.finishX - 4f;
             float zoneW = (lastLock - firstTrigger) / zoneCount;
-            int[] zoneTotals = { 13, 15, 18 };   // 与旧 2 波合计一致
+            int[] zoneTotals = AdvanceZoneCountsOf(ch, st);
+
+            // 第一章盾兵占比随关卡递进（v5.2：1-1 只有约 8% 盾兵，避免新手用初始枪械被正减伤卡住；1-2 约 14%，1-3 起 22%）
+            float earlyShield = ch == 0 ? (st == 0 ? 0.08f : (st == 1 ? 0.14f : 0.22f)) : 0.22f;
 
             for (int z = 0; z < zoneCount; z++)
             {
@@ -401,7 +450,7 @@ namespace EmberCorridor
                 zone.triggerX = z == 0 ? firstTrigger : d.zones[z - 1].lockX + 1.5f;
                 zone.lockX = z == zoneCount - 1 ? lastLock : firstTrigger + zoneW * (z + 1);
 
-                int count = zoneTotals[z] + ch * 2;
+                int count = zoneTotals[z];
                 for (int i = 0; i < count; i++)
                 {
                     double r = rng.NextDouble();
@@ -423,9 +472,9 @@ namespace EmberCorridor
                     }
                     else
                     {
-                        // 第一章暂不出现飞行怪 / 自爆兵：只有冲锋兵 / 射手 / 盾兵
+                        // 第一章暂不出现飞行怪 / 自爆兵：只有冲锋兵 / 射手 / 盾兵；盾兵占比按关卡递进
                         kind = r < 0.44 ? EnemyKind.Rusher
-                             : (r < 0.78 ? EnemyKind.Shooter : EnemyKind.Shield);
+                             : (r < 1.0 - earlyShield ? EnemyKind.Shooter : EnemyKind.Shield);
                     }
                     if (z == zoneCount - 1 && i >= count - 6)
                     {
@@ -486,8 +535,8 @@ namespace EmberCorridor
                 height = 18f,
                 playerStart = new Vector2(2f, 0f),
                 finishX = width - 1.5f,
-                enemyHpMul = 1f + 0.15f * ch + 0.04f * st,
-                enemyDmgMul = 1f + 0.08f * ch + 0.02f * st
+                enemyHpMul = EnemyHpMulOf(ch, st),
+                enemyDmgMul = EnemyDmgMulOf(ch, st)
             };
 
             string[] descPool =
@@ -500,7 +549,7 @@ namespace EmberCorridor
             };
             d.description = descPool[(ch + st) % descPool.Length];
 
-            // 3 个遭遇战区：每个战区 2 波、从屏幕右侧进场，清空后放行；章节越高每波多 1 只
+            // 3 个遭遇战区：名册数量按 v5.2 难度曲线逐关指定（AdvanceZoneCounts），从屏幕右侧进场，清空后放行
             // v5.0：按章节主题地形池布置地形——每关 6 种地形各 1 个（整关不重复），按关卡种子打乱后
             // 3 个战区各分 2 种不同地形（每个战区组合都不同），外加每个战区 1 道地面缺口
             BuildAdvanceZones(d, ch, st, rng);
@@ -555,8 +604,8 @@ namespace EmberCorridor
                 playerStart = new Vector2(13f, 0f),
                 defendDuration = 150f + ch * 15f,
                 defendMaxAlive = 12 + ch,
-                enemyHpMul = 1f + 0.15f * ch,
-                enemyDmgMul = 1f + 0.08f * ch
+                enemyHpMul = EnemyHpMulOf(ch, 3),
+                enemyDmgMul = EnemyDmgMulOf(ch, 3)
             };
 
             // 地面向关卡左右边界外延伸（与首领关一致），配合边界挡板（LevelManager.BuildBoundaryWalls），
@@ -632,8 +681,12 @@ namespace EmberCorridor
                 playerStart = new Vector2(3f, 0f),
                 bossX = 38f,
                 bossFeetY = 0f,
-                enemyHpMul = 1f + 0.14f * ch,
-                enemyDmgMul = 1f + 0.10f * ch
+                // v5.2：首领本体倍率保持不变（单条 1060 × 1.00 / 1.14 / 1.28，与图鉴一致）；
+                // enemyHpMul / enemyDmgMul 只作用于首领召唤的杂兵（逐关曲线，接近相邻关卡）。
+                bossHpMul = 1f + 0.14f * ch,
+                bossDmgMul = 1f + 0.10f * ch,
+                enemyHpMul = EnemyHpMulOf(ch, 6),
+                enemyDmgMul = EnemyDmgMulOf(ch, 6)
             };
 
             // 首领关：最下层地面向关卡左右边界外延伸（全覆盖），关卡边界处另有不可见挡板

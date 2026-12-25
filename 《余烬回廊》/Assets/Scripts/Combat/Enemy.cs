@@ -437,13 +437,16 @@ namespace EmberCorridor
                     hp = RusherBaseHp; speed = RusherSpeed; w = 0.82f; h = 1.00f; touch = RusherTouchDamage; drop = 1; color = RusherColor; break;
             }
 
-            // 关卡难度缩放：章节 / 关卡越靠后，敌人血量和伤害略高
+            // 关卡难度缩放：v5.2 逐关曲线（见 LevelDatabase.LevelEnemyHpMul / LevelEnemyDmgMul）。
+            // 首领本体使用独立的 bossHpMul / bossDmgMul（与图鉴一致：单条 1060 × 1.00 / 1.14 / 1.28），
+            // 首领关的 enemyHpMul / enemyDmgMul 只作用于召唤出的杂兵。
             LevelManager lm = LevelManager.Instance;
             LevelDef lv = lm != null ? lm.Def : null;
             if (lv != null)
             {
-                hp *= Mathf.Max(0.1f, lv.enemyHpMul);
-                touch *= Mathf.Max(0.1f, lv.enemyDmgMul);
+                bool isBoss = kind == EnemyKind.Boss;
+                hp *= Mathf.Max(0.1f, isBoss ? lv.bossHpMul : lv.enemyHpMul);
+                touch *= Mathf.Max(0.1f, isBoss ? lv.bossDmgMul : lv.enemyDmgMul);
             }
             if (lm != null)
             {

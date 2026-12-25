@@ -337,7 +337,7 @@ namespace EmberCorridor.Tests
                         for (int z = 0; z < def.zones.Count; z++)
                         {
                             ZoneSpec zone = def.zones[z];
-                            Assert.GreaterOrEqual(zone.TotalCount, 13, "每个战区名册 13 只以上");
+                            Assert.GreaterOrEqual(zone.TotalCount, 11, "每个战区名册 11 只以上（v5.2：1-1 为 11 / 11 / 12）");
                             Assert.AreEqual(zone.roster.Count, zone.TotalCount);
                             Assert.Greater(zone.lockX, zone.triggerX + 12f, "战区应有足够战斗空间");
                             if (z > 0) Assert.Greater(zone.lockX, def.zones[z - 1].lockX, "战区从左到右依次推进");
@@ -345,7 +345,7 @@ namespace EmberCorridor.Tests
                             zoneEnemies += zone.TotalCount;
                         }
                         Assert.AreEqual(def.spawns.Count, zoneEnemies, "spawns 应等于全部战区敌人总数");
-                        Assert.GreaterOrEqual(def.spawns.Count, 44, "单关敌人总数 44 只以上");
+                        Assert.GreaterOrEqual(def.spawns.Count, 34, "单关敌人总数 34 只以上（v5.2：1-1 最轻 34 只）");
                         advance++;
                     }
                 }
@@ -354,8 +354,8 @@ namespace EmberCorridor.Tests
                 Assert.AreEqual(1, climb, "每章 1 关首领战");
             }
 
-            // 第一章第一关：3 个遭遇战区共 46 只敌人 + 3 块可破坏高台
-            Assert.AreEqual(46, LevelDatabase.Levels[0].spawns.Count);
+            // 第一章第一关：3 个遭遇战区共 34 只敌人（v5.2 从 46 只下调）+ 1 块可破坏高台
+            Assert.AreEqual(34, LevelDatabase.Levels[0].spawns.Count);
             Assert.AreEqual(3, LevelDatabase.Levels[0].zones.Count, "推进关 3 个遭遇战区");
             int high = 0;
             foreach (PlatformSpec p in LevelDatabase.Levels[0].platforms) if (p.breakable) high++;
@@ -664,7 +664,8 @@ namespace EmberCorridor.Tests
             Assert.AreEqual(hpBefore - 1f, bp.hp, 0.001f, "同一发子弹只应扣 1 点破坏度");
             Assert.IsNotNull(shooter);
             Assert.IsTrue(shooter.IsAlive);
-            Assert.AreEqual(Enemy.ShooterBaseHp - WeaponDatabase.Guns[1].damage, shooter.Health.currentHp, 0.01f, "子弹应穿过高台命中台上的射手");
+            // v5.2：1-1 怪物血量 ×0.75
+            Assert.AreEqual(Enemy.ShooterBaseHp * LevelDatabase.Levels[0].enemyHpMul - WeaponDatabase.Guns[1].damage, shooter.Health.currentHp, 0.01f, "子弹应穿过高台命中台上的射手（1-1 血量 ×0.75）");
         }
 
         // ==================================================================
@@ -678,19 +679,20 @@ namespace EmberCorridor.Tests
 
             Enemy shield = Enemy.Spawn(EnemyKind.Shield, new Vector2(30f, 0f));
             yield return null;
-            Assert.AreEqual(Enemy.ShieldBaseHp, shield.Health.currentHp, 0.01f);
+            float shieldMax = Enemy.ShieldBaseHp * LevelDatabase.Levels[0].enemyHpMul;   // v5.2：1-1 血量 ×0.75
+            Assert.AreEqual(shieldMax, shield.Health.currentHp, 0.01f);
 
             // 玩家在左边（x = 2），盾兵初始朝左 → 从左边打来的子弹（dirX = +1）是正面
             shield.TakeDamage(14f, DamageSource.Gun, 1f);
-            Assert.AreEqual(Enemy.ShieldBaseHp - 14f * Enemy.ShieldFrontMul, shield.Health.currentHp, 0.01f, "正面应只受 50% 伤害");
+            Assert.AreEqual(shieldMax - 14f * Enemy.ShieldFrontMul, shield.Health.currentHp, 0.01f, "正面应只受 50% 伤害");
 
             // 从右边打来（dirX = -1）是背面 → 全额
             shield.TakeDamage(14f, DamageSource.Gun, -1f);
-            Assert.AreEqual(Enemy.ShieldBaseHp - 14f * Enemy.ShieldFrontMul - 14f, shield.Health.currentHp, 0.01f, "背面应吃全额伤害");
+            Assert.AreEqual(shieldMax - 14f * Enemy.ShieldFrontMul - 14f, shield.Health.currentHp, 0.01f, "背面应吃全额伤害");
 
             // 法术无视盾牌
             shield.TakeDamage(10f, DamageSource.Spell, 1f);
-            Assert.AreEqual(Enemy.ShieldBaseHp - 14f * Enemy.ShieldFrontMul - 14f - 10f, shield.Health.currentHp, 0.01f, "法术无视盾牌");
+            Assert.AreEqual(shieldMax - 14f * Enemy.ShieldFrontMul - 14f - 10f, shield.Health.currentHp, 0.01f, "法术无视盾牌");
         }
 
         // ==================================================================
@@ -1713,10 +1715,11 @@ namespace EmberCorridor.Tests
             Assert.IsTrue(rusher.IsMeleeWindingUp, "0.25 秒时应仍处于前摇中");
             Assert.AreEqual(hp0, p.Health.currentHp, 0.01f, "前摇期间不应造成伤害");
 
-            // 前摇结束后：在攻击范围内才结算一次伤害（冲锋兵 18 点）
+            // 前摇结束后：在攻击范围内才结算一次伤害（冲锋兵 18 点 × 1-1 伤害倍率 0.85 = 15.3）
             yield return new WaitForSeconds(0.25f);
             Assert.IsFalse(rusher.IsMeleeWindingUp, "前摇结束后应退出前摇");
-            Assert.AreEqual(hp0 - Enemy.RusherTouchDamage, p.Health.currentHp, 0.01f, "前摇结束后应造成一次 18 点伤害");
+            float rusherDmg = Enemy.RusherTouchDamage * LevelDatabase.Levels[0].enemyDmgMul;
+            Assert.AreEqual(hp0 - rusherDmg, p.Health.currentHp, 0.01f, "前摇结束后应造成一次 18 × 0.85 = 15.3 点伤害");
             Assert.Greater(rusher.MeleeCooldown, 0f, "命中后应进入攻击间隔");
             float hp1 = p.Health.currentHp;
 
@@ -1726,7 +1729,7 @@ namespace EmberCorridor.Tests
 
             // 间隔结束后重新起手：先前摇再出第二下
             yield return new WaitForSeconds(0.85f);
-            Assert.AreEqual(hp1 - Enemy.RusherTouchDamage, p.Health.currentHp, 0.01f, "攻击间隔结束后应重新前摇并打出第二次伤害");
+            Assert.AreEqual(hp1 - rusherDmg, p.Health.currentHp, 0.01f, "攻击间隔结束后应重新前摇并打出第二次伤害");
 
             // 盾兵前摇更长，且同样不会接触即伤
             Enemy.DestroyAll();
@@ -1743,7 +1746,7 @@ namespace EmberCorridor.Tests
             yield return new WaitForSeconds(0.3f);
             Assert.AreEqual(hpS, p.Health.currentHp, 0.01f, "盾兵前摇（0.5 秒）期间不应造成伤害");
             yield return new WaitForSeconds(0.35f);
-            Assert.AreEqual(hpS - Enemy.ShieldTouchDamage, p.Health.currentHp, 0.01f, "盾兵前摇结束后造成一次 20 点伤害");
+            Assert.AreEqual(hpS - Enemy.ShieldTouchDamage * LevelDatabase.Levels[0].enemyDmgMul, p.Health.currentHp, 0.01f, "盾兵前摇结束后造成一次 20 × 0.85 = 17 点伤害");
         }
 
         // ==================================================================
@@ -4400,7 +4403,7 @@ namespace EmberCorridor.Tests
             PlayerController p = PlayerController.Instance;
             LevelDef def = LevelDatabase.Levels[0];
             ZoneSpec zone = def.zones[0];
-            Assert.Greater(zone.TotalCount, 10, "战区名册应有 10 只以上敌人");
+            Assert.Greater(zone.TotalCount, 10, "v5.2：战区 1 名册 11 只以上");
 
             // 走到第一个战区触发点：进入高峰第一波（v5.0：整波排队后错开出场，不再同一帧全部刷出）
             MovePlayerAway(zone.triggerX + 0.2f);
@@ -4961,7 +4964,7 @@ namespace EmberCorridor.Tests
             }
 
             Assert.IsTrue(hit, "飞行怪应远程攻击玩家");
-            Assert.AreEqual(Enemy.ShooterBulletDamage, hitDamage, 0.05f, "飞行怪子弹伤害应与地面射手相同（12）");
+            Assert.AreEqual(Enemy.ShooterBulletDamage * LevelDatabase.Levels[0].enemyDmgMul, hitDamage, 0.05f, "飞行怪子弹伤害应与地面射手相同（12 × 1-1 伤害倍率 0.85 = 10.2）");
             Assert.IsTrue(sawBob, "开火时应进入小幅上下飞状态");
             Assert.Greater(bobMax - bobMin, 0.25f, "开火时上下飞应产生明显高度变化（实际幅度 " + (bobMax - bobMin).ToString("0.00") + "）");
             Assert.Greater(flyer.transform.position.y, 2.5f, "飞行怪应保持在空中悬停，不会掉到地面");
@@ -5290,10 +5293,10 @@ namespace EmberCorridor.Tests
             while (_gm.Level.PendingSpawnQueueCount > 0 && Time.time < hardWait) yield return null;
             Assert.AreEqual(hardBurst, Enemy.All.Count, "错开延迟后困难模式整波全部出场");
 
-            // 敌人血量 ×1.5（1-1 无章节倍率：冲锋兵 50 × 1.5 = 75）
+            // 敌人血量 ×1.5（1-1 血量 ×0.75，困难 ×1.5：冲锋兵 50 × 0.75 × 1.5 = 56.25）
             Enemy rusher = Enemy.Spawn(EnemyKind.Rusher, new Vector2(20f, 0f));
             yield return null;
-            Assert.AreEqual(Enemy.RusherBaseHp * MetaProgress.HardEnemyHpMul, rusher.Health.maxHp, 0.05f, "困难模式敌人血量 ×1.5");
+            Assert.AreEqual(Enemy.RusherBaseHp * LevelDatabase.Levels[0].enemyHpMul * MetaProgress.HardEnemyHpMul, rusher.Health.maxHp, 0.05f, "困难模式敌人血量 ×0.75（1-1）× 1.5");
 
             // 击杀掉落强化石 ×2（1 → 2）
             float matBefore = meta.materials;
@@ -5877,7 +5880,7 @@ namespace EmberCorridor.Tests
             yield return null;
             Assert.IsNotNull(bomber);
             Assert.IsTrue(bomber.IsBomber, "应为飞行自爆兵");
-            Assert.AreEqual(Enemy.BomberBaseHp, bomber.Health.maxHp, 0.01f, "1-1 无章节倍率：血量 = 基础血量");
+            Assert.AreEqual(Enemy.BomberBaseHp * LevelDatabase.Levels[0].enemyHpMul, bomber.Health.maxHp, 0.01f, "1-1 血量 = 基础 14 × 0.75 = 10.5");
             Assert.GreaterOrEqual(bomber.MoveSpeed, Enemy.BomberSpeed * Enemy.SpeedVarianceMin - 0.001f, "移速快（含 ±10% 波动）");
             Assert.LessOrEqual(bomber.MoveSpeed, Enemy.BomberSpeed * Enemy.SpeedVarianceMax + 0.001f);
             Rigidbody2D brb = bomber.GetComponent<Rigidbody2D>();
@@ -5904,8 +5907,9 @@ namespace EmberCorridor.Tests
             t0 = Time.time;
             while (bomber != null && bomber.IsAlive && Time.time - t0 < 2f) yield return null;
             Assert.IsTrue(bomber == null || !bomber.IsAlive, "引信结束后自爆兵死亡");
-            Assert.AreEqual(hp0 - Enemy.BomberBlastDamage, p.Health.currentHp, 0.05f, "爆炸范围内的玩家受到自爆伤害");
-            Assert.AreEqual(500f - Enemy.BomberBlastDamage, bystander.Health.currentHp, 0.05f, "爆炸范围内的怪物同样受到自爆伤害");
+            float blast = Enemy.BomberBlastDamage * LevelDatabase.Levels[0].enemyDmgMul;   // v5.2：1-1 伤害倍率 0.85 → 26 × 0.85 = 22.1
+            Assert.AreEqual(hp0 - blast, p.Health.currentHp, 0.05f, "爆炸范围内的玩家受到自爆伤害（吃 1-1 伤害倍率 0.85）");
+            Assert.AreEqual(500f - blast, bystander.Health.currentHp, 0.05f, "爆炸范围内的怪物同样受到自爆伤害");
             if (bystander != null) bystander.TakeDamage(99999f, DamageSource.Other, 0f);
             yield return null;
 
@@ -7374,6 +7378,114 @@ namespace EmberCorridor.Tests
             Assert.AreEqual(6, meta.EquippedCount, "6 槽镶满");
             Assert.AreEqual(6, SaveSystem.Load().UnlockedSlotCount, "重读存档仍为 6 槽");
             StringAssert.Contains("符石槽位 6", meta.TalentEffectText(TalentId.RuneSlot));
+        }
+
+        // ==================================================================
+        // 112. v5.2 难度曲线：第一阶段（第一章）降低出怪数量与血量；章内各关难度起伏（非线性、有高峰与低谷）；
+        //      武器成长曲线（弓箭 / 火枪均摊升级 ×1.00 → ×1.54）略慢于怪物成长（单只血量 ×2.05、关卡总耐久 ×3.56）
+        // ==================================================================
+        [Test]
+        public void BalanceCurve_FirstChapterEased_NonLinearPerLevel_MonsterOutpacesWeapon()
+        {
+            // ---- 1) 第一阶段（第一章）整体更友好：1-1 出怪 34 只（旧 46）、血量 ×0.75，整章推进关 ≤ 44 只 / 血量 < 1.06 ----
+            LevelDef lv11 = LevelDatabase.Levels[LevelDatabase.IndexOf(0, 0)];
+            Assert.AreEqual(34, lv11.spawns.Count, "1-1 出怪 34 只（旧 46 只）");
+            Assert.AreEqual(0.75f, lv11.enemyHpMul, 0.0001f, "1-1 怪物血量 ×0.75");
+            Assert.AreEqual(0.85f, lv11.enemyDmgMul, 0.0001f, "1-1 怪物伤害 ×0.85");
+            Assert.AreEqual(0.93f, LevelDatabase.Levels[LevelDatabase.IndexOf(0, 3)].enemyHpMul, 0.0001f, "1-4 防守关血量 ×0.93");
+            for (int st = 0; st < 6; st++)
+            {
+                LevelDef d = LevelDatabase.Levels[LevelDatabase.IndexOf(0, st)];
+                Assert.Less(d.enemyHpMul, 1.06f, "第一章各关血量倍率均低于旧版同关区间（旧 1.00–1.20）：" + d.Code);
+                Assert.Less(d.enemyDmgMul, 1.10f, "第一章各关伤害倍率不高于旧版：" + d.Code);
+                if (d.type == LevelType.Advance) Assert.LessOrEqual(d.spawns.Count, 44, "第一章推进关出怪不超过 44 只（旧 46）：" + d.Code);
+            }
+            // 1-1 盾兵占比也降低（新手只有两把初始枪械，盾兵正面减伤 50%）
+            int shield11 = 0, total11 = 0;
+            foreach (ZoneSpec z in lv11.zones)
+                foreach (EnemyKind k in z.roster) { total11++; if (k == EnemyKind.Shield) shield11++; }
+            Assert.LessOrEqual(shield11 * 100 / total11, 20, "1-1 盾兵占比不超过 20%，实测 " + shield11 + "/" + total11);
+
+            // ---- 2) 每章各推进关的出怪数量互不相同，章内有高峰与低谷（不是线性 / 相同难度）----
+            int[] advStages = { 0, 1, 2, 4, 5 };
+            for (int ch = 0; ch < 3; ch++)
+            {
+                int prev = -1;
+                for (int k = 0; k < advStages.Length; k++)
+                {
+                    int cur = LevelDatabase.Levels[LevelDatabase.IndexOf(ch, advStages[k])].spawns.Count;
+                    if (k > 0) Assert.AreNotEqual(prev, cur, "同章相邻推进关不应是同一种出怪数量：" + (ch + 1) + "-" + (advStages[k] + 1));
+                    prev = cur;
+                }
+            }
+            // 1-3 → 1-5 高峰，1-6 回落
+            float d13 = BalanceModel.DifficultyIndex(LevelDatabase.IndexOf(0, 2));
+            float d15 = BalanceModel.DifficultyIndex(LevelDatabase.IndexOf(0, 4));
+            float d16 = BalanceModel.DifficultyIndex(LevelDatabase.IndexOf(0, 5));
+            Assert.Greater(d15, d13, "1-5 应是第一章推进关高峰（难度指数高于 1-3）");
+            Assert.Less(d16, d15 * 0.9f, "1-6 是 1-5 之后的低谷（难度指数至少回落 10%）");
+            // 2-1 回落 → 2-3 高峰 → 2-5 低谷 → 2-6 更高峰
+            float d21 = BalanceModel.DifficultyIndex(LevelDatabase.IndexOf(1, 0));
+            float d23 = BalanceModel.DifficultyIndex(LevelDatabase.IndexOf(1, 2));
+            float d25 = BalanceModel.DifficultyIndex(LevelDatabase.IndexOf(1, 4));
+            float d26 = BalanceModel.DifficultyIndex(LevelDatabase.IndexOf(1, 5));
+            Assert.Greater(d23, d21 * 1.2f, "2-3 相对 2-1 明显抬升");
+            Assert.Less(d25, d23 * 0.9f, "2-5 是 2-3 之后的低谷");
+            Assert.Greater(d26, d23 * 1.05f, "2-6 是第二章最高峰");
+            // 3-1 回落 → 3-3 高峰 → 3-5 低谷 → 3-6 最高峰
+            float d31 = BalanceModel.DifficultyIndex(LevelDatabase.IndexOf(2, 0));
+            float d33 = BalanceModel.DifficultyIndex(LevelDatabase.IndexOf(2, 2));
+            float d35 = BalanceModel.DifficultyIndex(LevelDatabase.IndexOf(2, 4));
+            float d36 = BalanceModel.DifficultyIndex(LevelDatabase.IndexOf(2, 5));
+            Assert.Greater(d33, d31 * 1.2f, "3-3 相对 3-1 明显抬升");
+            Assert.Less(d35, d33 * 0.9f, "3-5 是 3-3 之后的低谷");
+            Assert.Greater(d36, d33, "3-6 是第三章最高峰");
+            Assert.Less(d21, BalanceModel.DifficultyIndex(LevelDatabase.IndexOf(0, 4)), "2-1 在首领之后回落（低于 1-5）");
+            Assert.Less(d31, d26, "3-1 在首领之后回落（低于 2-6）");
+
+            // ---- 3) 武器成长曲线：进入 1-1 时弓箭 / 火枪 Lv1（×1.00），3-3 起双 Lv10（×1.54），逐关不下降 ----
+            int bow, musket;
+            BalanceModel.WeaponLevels(0, out bow, out musket);
+            Assert.AreEqual(1, bow, "1-1 进入时弓箭 Lv1");
+            Assert.AreEqual(1, musket, "1-1 进入时火枪 Lv1");
+            Assert.AreEqual(1.00f, BalanceModel.WeaponMultiplier(0), 0.0001f, "1-1 进入时武器倍率 ×1.00");
+            BalanceModel.WeaponLevels(LevelDatabase.IndexOf(2, 2), out bow, out musket);
+            Assert.AreEqual(MetaProgress.MaxWeaponLv, bow, "3-3 进入时弓箭已满级");
+            Assert.AreEqual(MetaProgress.MaxWeaponLv, musket, "3-3 进入时火枪已满级");
+            Assert.AreEqual(1.54f, BalanceModel.WeaponMultiplier(LevelDatabase.IndexOf(2, 2)), 0.001f, "双 Lv10 → ×1.54");
+            for (int i = 1; i < LevelDatabase.LevelCount; i++)
+                Assert.GreaterOrEqual(BalanceModel.WeaponMultiplier(i), BalanceModel.WeaponMultiplier(i - 1) - 0.0001f, "武器成长曲线不应倒退：" + i);
+            Assert.LessOrEqual(BalanceModel.WeaponMultiplier(LevelDatabase.LevelCount - 1), 1.54f + 0.0001f, "武器成长受 Lv10 上限约束（×1.54）");
+
+            // ---- 4) 武器成长略低于怪物成长：每章从首关推进到最高推进关，怪物涨幅 > 武器涨幅 ----
+            // 第一章 1-1 → 1-5、第二章 2-1 → 2-6、第三章 3-1 → 3-6
+            int[] startIdx = { 0, 7, 14 };
+            int[] peakIdx = { 4, 12, 19 };
+            for (int c = 0; c < 3; c++)
+            {
+                float wRatio = BalanceModel.WeaponMultiplier(peakIdx[c]) / BalanceModel.WeaponMultiplier(startIdx[c]);
+                float hpRatio = LevelDatabase.Levels[peakIdx[c]].enemyHpMul / LevelDatabase.Levels[startIdx[c]].enemyHpMul;
+                float durRatio = BalanceModel.MonsterDurability(peakIdx[c]) / BalanceModel.MonsterDurability(startIdx[c]);
+                Assert.Greater(hpRatio, wRatio, "第 " + (c + 1) + " 章：单只怪物血量涨幅应快于武器涨幅");
+                Assert.Greater(durRatio, wRatio, "第 " + (c + 1) + " 章：关卡总耐久涨幅应快于武器涨幅");
+            }
+            float hpGrowth = LevelDatabase.Levels[19].enemyHpMul / LevelDatabase.Levels[0].enemyHpMul;   // 0.75 → 1.54
+            float wGrowth = BalanceModel.WeaponMultiplier(19) / BalanceModel.WeaponMultiplier(0);        // 1.00 → 1.54
+            float durGrowth = BalanceModel.MonsterDurability(19) / BalanceModel.MonsterDurability(0);
+            Assert.Greater(hpGrowth, wGrowth, "全流程：单只怪物血量成长 ×2.05 快于武器成长 ×1.54");
+            Assert.LessOrEqual(hpGrowth, wGrowth * 1.45f, "怪物单只血量只比武器快约四成（略快，而非失控）");
+            Assert.Greater(durGrowth, wGrowth, "全流程：关卡总耐久成长 ×3.56 快于武器成长");
+            Assert.LessOrEqual(durGrowth, wGrowth * 2.5f, "关卡总耐久涨幅控制在武器涨幅的 2.5 倍以内");
+            Assert.LessOrEqual(BalanceModel.DifficultyIndex(19) / BalanceModel.DifficultyIndex(0), 2.5f,
+                "3-6 相对 1-1 的等效清关压力不超过 2.5 倍（维持有难度但不至于打不动）");
+
+            // ---- 5) 首领本体倍率保持与图鉴一致（与杂兵倍率分离，不受逐关曲线影响） ----
+            Assert.AreEqual(1.00f, LevelDatabase.Levels[6].bossHpMul, 0.0001f);
+            Assert.AreEqual(1.14f, LevelDatabase.Levels[13].bossHpMul, 0.0001f);
+            Assert.AreEqual(1.28f, LevelDatabase.Levels[20].bossHpMul, 0.0001f);
+            Assert.AreEqual(1.00f, LevelDatabase.Levels[6].bossDmgMul, 0.0001f);
+            Assert.AreEqual(1.10f, LevelDatabase.Levels[13].bossDmgMul, 0.0001f);
+            Assert.AreEqual(1.20f, LevelDatabase.Levels[20].bossDmgMul, 0.0001f);
         }
 
     }
