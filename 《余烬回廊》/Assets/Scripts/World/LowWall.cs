@@ -62,7 +62,7 @@ namespace EmberCorridor
             }
 
             // 第一次受击：墙体变暗，提示再挨一下就会被拆掉
-            if (_sr != null) _sr.color = Color.Lerp(new Color(0.20f, 0.19f, 0.21f, 1f), _baseColor, HpRatio);
+            if (_sr != null) _sr.color = Color.Lerp(Color.Lerp(_baseColor, Color.black, 0.55f), _baseColor, HpRatio);
             FlashEffect.Spawn(p, 0.42f, new Color(0.88f, 0.86f, 0.80f, 0.85f), 0.14f);
             FloatingText.Spawn(p + Vector3.up * 0.45f, "矮墙受损", new Color(0.86f, 0.84f, 0.78f, 1f), 0.75f);
             return false;

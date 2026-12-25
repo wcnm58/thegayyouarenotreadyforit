@@ -9,6 +9,7 @@ namespace EmberCorridor
     /// - 冲刺：地面一次 / 空中一次，落地重置；起手 0.16 秒无敌帧
     /// - 射击时移速 ×0.75；朝面朝反方向移动时再 ×0.82（v4.7：原 −30% / ×0.78）
     /// - v4.9：刚体使用零摩擦物理材质，贴着矮墙 / 墙体按方向键起跳不会被墙面摩擦削掉上升速度（修复卡墙）
+    /// - v5.0：上升气流（Updraft）内持续托起玩家（目标上升速度 9.2），可借高度差上平台
     /// 瞄准与开火在 PlayerShooter，法术在 SpellCaster，血量在 Health。
     ///
     /// 已修掉的常见坑：
@@ -322,8 +323,18 @@ namespace EmberCorridor
                 _groundLowWall = false;
             }
 
-            // 可变跳高：没按住空格且还在快速上升时削掉上升速度
-            if (!Input.GetKey(KeyCode.Space) && v.y > lowJumpFallSpeed) v.y = lowJumpFallSpeed;
+            // 上升气流（v5.0 新地形）：脚底还在气流柱顶以下时持续托起（优先于可变跳高的低跳削减）；
+            // 离开气流 / 到达柱顶后恢复正常的可变跳高
+            float liftY;
+            if (Updraft.LiftAt(transform.position, out liftY))
+            {
+                if (v.y < liftY) v.y = liftY;
+            }
+            else if (!Input.GetKey(KeyCode.Space) && v.y > lowJumpFallSpeed)
+            {
+                // 可变跳高：没按住空格且还在快速上升时削掉上升速度
+                v.y = lowJumpFallSpeed;
+            }
 
             UpdateOneWayCollisions(v);
             _rb.SetVelocity(v);

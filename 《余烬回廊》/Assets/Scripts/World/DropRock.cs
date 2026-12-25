@@ -29,20 +29,24 @@ namespace EmberCorridor
         private SpriteRenderer _sr;
         private Color _baseColor = new Color(0.48f, 0.42f, 0.36f, 1f);
 
-        public static DropRock Spawn(Vector2 hangCenter)
+        /// <summary>生成吊石；tint 为章节环境主题色（不传则用通用石灰褐色）。</summary>
+        public static DropRock Spawn(Vector2 hangCenter, Color? tint = null)
         {
+            Color rockColor = tint ?? new Color(0.48f, 0.42f, 0.36f, 1f);
+            rockColor.a = 1f;
             GameObject go = new GameObject("DropRock");
             go.transform.position = new Vector3(hangCenter.x, hangCenter.y, 0f);
             if (LevelManager.Instance != null && LevelManager.Instance.RuntimeRoot != null)
                 go.transform.SetParent(LevelManager.Instance.RuntimeRoot, true);
 
-            SpriteRenderer sr = SpriteFactory.AddSquare(go, new Color(0.48f, 0.42f, 0.36f, 1f), 3, RockWidth, RockHeight);
+            SpriteRenderer sr = SpriteFactory.AddSquare(go, rockColor, 3, RockWidth, RockHeight);
             BoxCollider2D col = go.AddComponent<BoxCollider2D>();
             col.size = new Vector2(RockWidth, RockHeight);
 
             // 悬挂铁链（纯视觉，无碰撞）
-            GameObject chain = SpriteFactory.CreateVisual(go.transform, "Chain", new Vector3(0f, 2.0f, 0f), 0.10f, 3.4f,
-                new Color(0.32f, 0.34f, 0.38f, 0.9f), 2);
+            Color chainCol = Color.Lerp(rockColor, new Color(0.32f, 0.34f, 0.38f, 1f), 0.55f);
+            chainCol.a = 0.9f;
+            GameObject chain = SpriteFactory.CreateVisual(go.transform, "Chain", new Vector3(0f, 2.0f, 0f), 0.10f, 3.4f, chainCol, 2);
             if (chain != null) chain.name = "Chain";
 
             // 危险条纹（提示可击落）
@@ -51,6 +55,7 @@ namespace EmberCorridor
 
             DropRock rock = go.AddComponent<DropRock>();
             rock._sr = sr;
+            rock._baseColor = rockColor;
             float top;
             if (LevelManager.Instance != null && LevelManager.Instance.TryFindGroundTopBelow(hangCenter.x, hangCenter.y + 0.5f, out top))
                 rock._groundY = top;

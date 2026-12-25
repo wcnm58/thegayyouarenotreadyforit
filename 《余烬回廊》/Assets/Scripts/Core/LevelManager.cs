@@ -86,6 +86,34 @@ namespace EmberCorridor
         // ---- 防守关精英波：进度 50% / 85% 各触发一次 ----
         private int _defendEliteStage;
 
+        // ---- v5.0 出怪错开与多样化入场 ----
+        // 一波敌人不再同一帧全部刷出：按队列逐只出场（相邻间隔 0.16~0.34 秒）；
+        // 入场方式轮换：右侧地面走入（横向分散）/ 从平台顶跳下 / 从地面破土钻出 / 飞行（Air），
+        // 避免所有远程怪挤在右侧同一处重叠。
+        public const float SpawnStaggerMin = 0.16f;
+        public const float SpawnStaggerMax = 0.34f;
+        public const float BurrowMinPlayerDist = 5.5f;          // 钻地出土与玩家的最小水平距离
+        public const float PlatformDropMinPlayerDist = 4.5f;    // 平台顶出现与玩家的最小水平距离
+        public const float EdgeSpreadMin = 0.2f;                // 右侧外地面入场的横向分散
+        public const float EdgeSpreadMax = 2.8f;
+        public const float BurrowDuration = 0.55f;              // 破土钻出的硬直 / 出土动画时长
+
+        private struct PendingSpawn
+        {
+            public EnemyKind kind;
+            public SpawnEntry entry;
+            public float x, y;
+            public float targetX;     // 射手走入目标 x（NaN = 不走进）
+            public float delay;       // 剩余出场延迟
+        }
+
+        private readonly List<PendingSpawn> _pendingSpawns = new List<PendingSpawn>();
+        private readonly List<float> _shooterSpots = new List<float>();   // 已安排的射手站位（避免扎堆）
+        private readonly List<Vector2> _spawnSpotBuf = new List<Vector2>();
+        private int _spawnPlanSeq;
+        /// <summary>队列里尚未出场的敌人数（v5.0 错开出场）。</summary>
+        public int PendingSpawnQueueCount { get { return _pendingSpawns.Count; } }
+
         public int SpawnedTotal { get { return _spawnedTotal; } }
         /// <summary>出怪是否已解锁（玩家已向右走出一段距离）。</summary>
         public bool SpawnsUnlocked { get { return _spawnsUnlocked; } }
@@ -102,7 +130,7 @@ namespace EmberCorridor
                     int from = (z == _zoneIndex && _zoneActive) ? _zoneSpawnedCount : 0;
                     n += Mathf.Max(0, ZoneTotal(zone) - from);
                 }
-                return n;
+                return n + _pendingSpawns.Count;
             }
         }
         /// <summary>当前是否处于出怪高峰（高峰出怪多且密，低谷出怪少且疏）。</summary>
@@ -193,11 +221,26 @@ namespace EmberCorridor
 
             BuildScenery(def, _root.transform);
             BuildPlatforms(def, _root.transform);
-            // v4.8：可击落吊石（悬挂在交战区上方，被玩家击中后坠落砸击敌人）
+            // 章节环境主题色（v5.0）：吊石 / 危险区 / 上升气流按主题着色（同种地形在不同背景下表现不同）
+            ChapterEnv env = LevelDatabase.EnvOf(def.envIndex);
+            Color rockCol = env != null ? env.rockColor : new Color(0.48f, 0.42f, 0.36f, 1f);
             for (int i = 0; i < def.dropRocks.Count; i++)
             {
                 DropRockSpec r = def.dropRocks[i];
-                DropRock.Spawn(new Vector2(r.x, r.topY));
+                DropRock.Spawn(new Vector2(r.x, r.topY), rockCol);
+            }
+            // v5.0：地面危险区（荆棘丛 / 熔岩池 / 虚空裂隙）与上升气流（林间风涡 / 热风井 / 虚空升流）
+            Color hazardCol = env != null ? env.hazardColor : new Color(0.95f, 0.42f, 0.12f, 1f);
+            for (int i = 0; i < def.hazards.Count; i++)
+            {
+                HazardSpec h = def.hazards[i];
+                HazardZone.Spawn(new Vector2(h.x, 0f), h.width, h.height, hazardCol);
+            }
+            Color updraftCol = env != null ? env.updraftColor : new Color(0.74f, 0.62f, 0.96f, 1f);
+            for (int i = 0; i < def.updrafts.Count; i++)
+            {
+                UpdraftSpec u = def.updrafts[i];
+                Updraft.Spawn(new Vector2(u.x, 0f), u.width, u.height, updraftCol);
             }
             // 所有关卡（推进 / 防守 / 首领 / 挑战）：左右边界加不可见挡板，角色走不到会掉下去的地面边缘
             BuildBoundaryWalls(def, _root.transform);
@@ -238,6 +281,8 @@ namespace EmberCorridor
             BreakablePlatform.ClearAll();
             LowWall.ClearAll();
             DropRock.ClearAll();
+            HazardZone.ClearAll();
+            Updraft.ClearAll();
 
             if (_root != null) Destroy(_root);
             _root = null;
@@ -265,6 +310,10 @@ namespace EmberCorridor
             _zoneEnemies.Clear();
             _zonesCancelled = false;
             _defendEliteStage = 0;
+            _pendingSpawns.Clear();
+            _shooterSpots.Clear();
+            _spawnSpotBuf.Clear();
+            _spawnPlanSeq = 0;
 
             FloatingText.Clear();
         }
@@ -279,6 +328,8 @@ namespace EmberCorridor
             _zoneSpawnTimer = 0f;
             _zoneWaveTimer = 0f;
             _zoneEnemies.Clear();
+            _pendingSpawns.Clear();
+            _shooterSpots.Clear();
             if (Def != null && CameraFollow.Instance != null)
                 CameraFollow.Instance.SetBounds(0f, Def.width, -1.5f, Def.height);
         }
@@ -296,6 +347,7 @@ namespace EmberCorridor
 
         private void BuildPlatforms(LevelDef def, Transform parent)
         {
+            ChapterEnv env = LevelDatabase.EnvOf(def.envIndex);
             for (int i = 0; i < def.platforms.Count; i++)
             {
                 PlatformSpec s = def.platforms[i];
@@ -303,13 +355,25 @@ namespace EmberCorridor
                 go.transform.SetParent(parent, false);
                 go.transform.position = new Vector3(s.x, s.y, 0f);
 
-                Color color = s.breakable ? new Color(0.45f, 0.37f, 0.28f, 1f)
-                            : s.lowWall ? new Color(0.36f, 0.35f, 0.38f, 1f)
-                            : s.oneWay ? new Color(0.30f, 0.34f, 0.42f, 1f)
-                            : new Color(0.21f, 0.24f, 0.30f, 1f);
+                // v5.0：按章节环境主题配色（同种地形在不同章节呈现不同材质色调）
+                Color color;
+                if (env != null)
+                {
+                    color = s.breakable ? env.highColor
+                          : s.lowWall ? env.wallColor
+                          : s.oneWay ? env.thinColor
+                          : env.groundColor;
+                }
+                else
+                {
+                    color = s.breakable ? new Color(0.45f, 0.37f, 0.28f, 1f)
+                          : s.lowWall ? new Color(0.36f, 0.35f, 0.38f, 1f)
+                          : s.oneWay ? new Color(0.30f, 0.34f, 0.42f, 1f)
+                          : new Color(0.21f, 0.24f, 0.30f, 1f);
+                }
 
                 SpriteFactory.AddSquare(go, color, 1, s.width, s.height);
-                BuildPlatformDecor(go, s, i);
+                BuildPlatformDecor(go, s, i, color);
 
                 BoxCollider2D col = go.AddComponent<BoxCollider2D>();
                 col.size = Vector2.one;   // 根物体 scale = (width, height)
@@ -367,14 +431,14 @@ namespace EmberCorridor
         }
 
         /// <summary>平台装饰：顶面高光、底面阴影、砖块纹理；可破坏高台画裂纹。</summary>
-        private static void BuildPlatformDecor(GameObject go, PlatformSpec s, int seed)
+        private static void BuildPlatformDecor(GameObject go, PlatformSpec s, int seed, Color baseColor)
         {
             float rootH = Mathf.Max(0.1f, s.height);
             float w = s.width;
 
-            Color hi = s.breakable ? new Color(0.84f, 0.68f, 0.46f, 0.95f)
-                      : s.oneWay ? new Color(0.55f, 0.61f, 0.74f, 0.95f)
-                      : new Color(0.40f, 0.45f, 0.56f, 0.95f);
+            // 顶面高光：由章节主题色提亮得到（不同主题不同色调）
+            Color hi = Color.Lerp(baseColor, Color.white, s.breakable ? 0.42f : (s.oneWay ? 0.38f : 0.32f));
+            hi.a = 0.95f;
             float stripeH = Mathf.Min(0.10f, rootH * 0.24f);
             float localY = (rootH * 0.5f - stripeH * 0.5f) / rootH;
             SpriteFactory.CreateVisual(go.transform, "TopEdge", new Vector3(0f, localY, 0f), w, stripeH, hi, 2);
@@ -565,6 +629,9 @@ namespace EmberCorridor
             float dt = Time.deltaTime;
             _levelTime += dt;
 
+            // v5.0：错开队列逐只出场（所有模式共用；推进战区 / 防守 / 挑战 / 生存）
+            UpdatePendingSpawns(dt);
+
             // 角色掉出屏幕下沿 → 判定死亡（走正常失败结算；无视无敌帧 / 冲刺无敌 / 受击无敌）
             PlayerController fallPlayer = PlayerController.Instance;
             if (fallPlayer != null && fallPlayer.Health != null && !fallPlayer.Health.IsDead &&
@@ -644,8 +711,8 @@ namespace EmberCorridor
                 if (_zoneSpawnTimer <= 0f) SpawnZoneBurst(zone);
             }
 
-            // 名册全部刷完且场上清空 → 短暂缓冲后放行
-            if (_zoneSpawnedCount >= total && CountZoneAlive() == 0)
+            // 名册全部刷完（含队列出场完毕）且场上清空 → 短暂缓冲后放行
+            if (_zoneSpawnedCount >= total && _pendingSpawns.Count == 0 && CountZoneAlive() == 0)
             {
                 _zoneWaveTimer -= dt;
                 if (_zoneWaveTimer <= 0f) ReleaseZone();
@@ -664,13 +731,17 @@ namespace EmberCorridor
             _zoneSpawnTimer = 0f;
             _zoneWaveTimer = 0.7f;
             _zoneEnemies.Clear();
+            _shooterSpots.Clear();
             _spawnCycleTimer = 0f;   // 每个战区都从高峰开始，进场立刻来一波大的
             if (CameraFollow.Instance != null)
                 CameraFollow.Instance.SetBounds(0f, _zoneLockX, -1.5f, Def.height);
             SpawnZoneBurst(zone);
         }
 
-        /// <summary>按当前高峰 / 低谷节奏，从战区名册里整波（同一帧）刷出一批敌人。</summary>
+        /// <summary>
+        /// 按当前高峰 / 低谷节奏，从战区名册里排出一批敌人（v5.0：排队后逐只错开出场，不再同一帧全部刷出）。
+        /// LastBurstSize 仍为本波总数；实际生成由 <see cref="UpdatePendingSpawns"/> 按各自延迟执行。
+        /// </summary>
         private void SpawnZoneBurst(ZoneSpec zone)
         {
             int total = ZoneTotal(zone);
@@ -681,11 +752,15 @@ namespace EmberCorridor
             if (size <= 0) return;
 
             float lockX = _zoneLockX;
-            // 出怪点在镜头右缘外约 2 格（玩家能走到屏幕最右缘，留出缓冲不会贴脸刷出）
+            // 右侧外地面参考点（镜头右缘外约 2 格）；实际入场按 QueueEnemy 分散到右侧外 / 平台顶 / 钻地点
             float baseX = FindRightEdgeGroundX(lockX + 1.1f);
             if (float.IsNaN(baseX)) baseX = lockX + 2.0f;
             float leftX = Mathf.Max(0f, lockX - 12f);
-            int groundSlot = 0, shooterSlot = 0;
+            PlayerController pc = PlayerController.Instance;
+            float playerX = pc != null ? pc.transform.position.x : lockX - 10f;
+            float groundMin = zone.triggerX + 1.5f;
+            float groundMax = lockX - 1.6f;
+            float delay = 0f;
             for (int i = 0; i < size; i++)
             {
                 int idx = _zoneSpawnedCount + i;
@@ -694,13 +769,194 @@ namespace EmberCorridor
                 // 困难模式所有关卡都可能出现飞行自爆兵：第一 / 二章名册里没有时，按几率把非盾兵替换为自爆兵
                 if (HardMode && kind != EnemyKind.Bomber && kind != EnemyKind.Shield && Random.value < HardBomberReplaceChance)
                     kind = EnemyKind.Bomber;
-                Enemy e = SpawnEnemyAtEdge(kind, baseX, leftX, lockX, ref groundSlot, ref shooterSlot);
-                if (e != null) { _zoneEnemies.Add(e); _spawnedTotal++; }
+                if (i > 0) delay += Random.Range(SpawnStaggerMin, SpawnStaggerMax);
+                QueueEnemy(kind, baseX, leftX, lockX, groundMin, groundMax, playerX, delay);
             }
             _zoneSpawnedCount += size;
             _lastBurstSize = size;
             _spawnBurstCount++;
             _zoneSpawnTimer = RollBurstInterval(peak, 0.85f);
+        }
+
+        /// <summary>
+        /// 把一只敌人排入错开出场队列（v5.0）：当场决定入场方式与位置（右侧外地面 / 平台顶 / 钻地点 / 空中），
+        /// 到期由 UpdatePendingSpawns 真正生成。每 4 只轮换：2 只右侧地面走入、1 只平台顶、1 只破土钻出（射手不钻地）。
+        /// </summary>
+        private void QueueEnemy(EnemyKind kind, float edgeX, float leftX, float rightX,
+            float groundMinX, float groundMaxX, float playerX, float delay)
+        {
+            PendingSpawn ps = new PendingSpawn { kind = kind, targetX = float.NaN, delay = Mathf.Max(0f, delay) };
+            if (kind == EnemyKind.Flyer || kind == EnemyKind.Bomber)
+            {
+                Vector2 air = RollAirPos(kind == EnemyKind.Flyer, leftX, rightX, edgeX);
+                ps.entry = SpawnEntry.Air;
+                ps.x = air.x; ps.y = air.y;
+                _pendingSpawns.Add(ps);
+                return;
+            }
+
+            int slot = _spawnPlanSeq++ % 4;
+            if (slot == 1 && TryFindPlatformDrop(playerX, groundMinX, groundMaxX, out Vector2 plat))
+            {
+                ps.entry = SpawnEntry.PlatformDrop;
+                ps.x = plat.x; ps.y = plat.y;
+                _pendingSpawns.Add(ps);
+                return;
+            }
+            if (slot == 2)
+            {
+                if (kind != EnemyKind.Shooter && TryFindBurrowSpot(playerX, groundMinX, groundMaxX, out float bx))
+                {
+                    ps.entry = SpawnEntry.Burrow;
+                    ps.x = bx; ps.y = 0f;
+                    _pendingSpawns.Add(ps);
+                    return;
+                }
+                if (kind == EnemyKind.Shooter && TryFindPlatformDrop(playerX, groundMinX, groundMaxX, out Vector2 plat2))
+                {
+                    ps.entry = SpawnEntry.PlatformDrop;
+                    ps.x = plat2.x; ps.y = plat2.y;
+                    _pendingSpawns.Add(ps);
+                    return;
+                }
+            }
+
+            // 右侧外地面走入：横向分散（不再 0.42 格挤成一排；射手站位尽量拉开）
+            ps.entry = SpawnEntry.Edge;
+            ps.x = edgeX + Random.Range(EdgeSpreadMin, EdgeSpreadMax);
+            ps.y = 0f;
+            if (kind == EnemyKind.Shooter) ps.targetX = PickShooterTarget(rightX);
+            _pendingSpawns.Add(ps);
+        }
+
+        /// <summary>到期生成队列里的敌人（带延迟，逐只出场）。</summary>
+        private void UpdatePendingSpawns(float dt)
+        {
+            if (_pendingSpawns.Count == 0) return;
+            for (int i = 0; i < _pendingSpawns.Count; i++)
+            {
+                PendingSpawn ps = _pendingSpawns[i];
+                ps.delay -= dt;
+                if (ps.delay > 0f)
+                {
+                    _pendingSpawns[i] = ps;
+                    continue;
+                }
+                _pendingSpawns.RemoveAt(i);
+                i--;
+                Enemy e = Enemy.Spawn(ps.kind, new Vector2(ps.x, ps.y), false, null, ps.targetX);
+                if (e == null) continue;
+                e.Entry = ps.entry;
+                if (ps.entry == SpawnEntry.Burrow) e.BeginBurrow(BurrowDuration);
+                if (_zoneActive) _zoneEnemies.Add(e);
+                _spawnedTotal++;
+            }
+        }
+
+        /// <summary>为射手挑一个分散的站位（避免同批射手挤在同一列）；同一战区记录已安排的点，互相至少 1.8 格。</summary>
+        private float PickShooterTarget(float rightX)
+        {
+            float lo = Mathf.Max(2.5f, rightX - 12f);
+            float hi = Mathf.Max(lo + 1f, rightX - 3.4f);
+            float best = Random.Range(lo, hi);
+            for (int attempt = 0; attempt < 10; attempt++)
+            {
+                float cand = Random.Range(lo, hi);
+                bool clash = false;
+                for (int i = 0; i < _shooterSpots.Count; i++)
+                {
+                    if (Mathf.Abs(_shooterSpots[i] - cand) < 1.8f) { clash = true; break; }
+                }
+                if (!clash) { best = cand; break; }
+            }
+            _shooterSpots.Add(best);
+            return best;
+        }
+
+        /// <summary>找一个可站立的平台顶（薄平台 / 可破坏高台 / 矮墙顶），离玩家 ≥ 4.5 格且不在危险区上。</summary>
+        private bool TryFindPlatformDrop(float playerX, float minX, float maxX, out Vector2 feetPos)
+        {
+            feetPos = default;
+            _spawnSpotBuf.Clear();
+            List<GroundMarker> all = GroundMarker.All;
+            for (int i = 0; i < all.Count; i++)
+            {
+                GroundMarker g = all[i];
+                if (g == null) continue;
+                Collider2D c = g.SurfaceCollider;
+                if (c == null) continue;
+                BreakablePlatform bp = c.GetComponent<BreakablePlatform>();
+                if (bp != null && bp.Broken) continue;
+                Bounds b = c.bounds;
+                if (b.max.y < 1.1f || b.max.y > 5.2f) continue;   // 只选平台顶面（地面 y=0 不算）
+                if (b.size.x < 2.2f) continue;
+                float cx = b.center.x;
+                if (cx < minX || cx > maxX) continue;
+                if (Mathf.Abs(cx - playerX) < PlatformDropMinPlayerDist) continue;
+                float x = Random.Range(b.min.x + 0.75f, b.max.x - 0.75f);
+                if (HazardZone.CoversX(x, 0.4f)) continue;
+                Vector2 p = new Vector2(x, b.max.y);
+                if (IsSpotTaken(p)) continue;
+                _spawnSpotBuf.Add(p);
+            }
+            if (_spawnSpotBuf.Count == 0) return false;
+            feetPos = _spawnSpotBuf[Random.Range(0, _spawnSpotBuf.Count)];
+            return true;
+        }
+
+        /// <summary>找一个地面破土点：在地面（非平台 / 缺口 / 墙体）、离玩家 ≥ 5.5 格、避开危险区与已安排点。</summary>
+        private bool TryFindBurrowSpot(float playerX, float minX, float maxX, out float x)
+        {
+            x = 0f;
+            if (maxX <= minX + 1f) return false;
+            for (int attempt = 0; attempt < 16; attempt++)
+            {
+                float cx = Random.Range(minX, maxX);
+                if (Mathf.Abs(cx - playerX) < BurrowMinPlayerDist) continue;
+                if (HazardZone.CoversX(cx, 1.0f)) continue;
+                if (IsSpotTaken(new Vector2(cx, 0f))) continue;
+                bool ok = true;
+                for (int side = -1; side <= 1 && ok; side++)
+                {
+                    float sx = cx + side * 0.6f;
+                    bool ground = false;
+                    Collider2D[] cols = Physics2D.OverlapBoxAll(new Vector2(sx, 0.15f), new Vector2(0.12f, 0.30f), 0f);
+                    for (int k = 0; k < cols.Length; k++)
+                    {
+                        Collider2D c = cols[k];
+                        if (c == null) continue;
+                        if (c.GetComponent<GroundMarker>() == null) continue;
+                        if (Mathf.Abs(c.bounds.max.y) > 0.35f) continue;
+                        if (c.GetComponent<LowWall>() != null || c.GetComponent<BreakablePlatform>() != null) continue;
+                        ground = true;
+                        break;
+                    }
+                    if (!ground) ok = false;
+                }
+                if (!ok) continue;
+                x = cx;
+                return true;
+            }
+            return false;
+        }
+
+        /// <summary>该点附近是否已有敌人或已排队的出场点（避免钻出 / 平台出现时互相重叠）。</summary>
+        private bool IsSpotTaken(Vector2 feetPos)
+        {
+            for (int i = 0; i < _pendingSpawns.Count; i++)
+            {
+                PendingSpawn q = _pendingSpawns[i];
+                if (Mathf.Abs(q.x - feetPos.x) < 1.2f && Mathf.Abs(q.y - feetPos.y) < 1.6f) return true;
+            }
+            for (int i = 0; i < Enemy.All.Count; i++)
+            {
+                Enemy e = Enemy.All[i];
+                if (e == null) continue;
+                Vector2 ep = e.transform.position;
+                float eye = ep.y - e.Height * 0.5f;
+                if (Mathf.Abs(ep.x - feetPos.x) < 1.2f && Mathf.Abs(eye - feetPos.y) < 1.8f) return true;
+            }
+            return false;
         }
 
         /// <summary>高峰波大且间隔短；低谷波小且间隔长。</summary>
@@ -718,26 +974,9 @@ namespace EmberCorridor
         }
 
         /// <summary>
-        /// 在屏幕右侧外刷出一只敌人：近战 / 射手从地面走进画面（射手就位后站定射击）；
-        /// 飞行怪从屏幕上方或右侧高于平台的位置飞入。
+        /// 飞行怪 / 飞行自爆兵的入场位置（v5.0 统一计算）：一半从屏幕上方（横向随机），一半从屏幕右侧外高处。
         /// </summary>
-        private Enemy SpawnEnemyAtEdge(EnemyKind kind, float edgeX, float leftX, float rightX, ref int groundSlot, ref int shooterSlot)
-        {
-            if (kind == EnemyKind.Flyer) return SpawnFlyer(leftX, rightX, edgeX);
-            if (kind == EnemyKind.Bomber) return SpawnBomberAtEdge(leftX, rightX, edgeX);
-            float spawnX = edgeX + groundSlot * 0.42f;
-            groundSlot++;
-            if (kind == EnemyKind.Shooter)
-            {
-                float targetX = edgeX - 4.2f - shooterSlot * 0.85f;
-                shooterSlot++;
-                return Enemy.Spawn(kind, new Vector2(spawnX, 0f), false, null, targetX);
-            }
-            return Enemy.Spawn(kind, new Vector2(spawnX, 0f));
-        }
-
-        /// <summary>飞行怪出生点：一半从屏幕上方出现，一半从屏幕右侧高于平台的位置出现。</summary>
-        private Enemy SpawnFlyer(float leftX, float rightX, float rightEdgeX)
+        private Vector2 RollAirPos(bool flyer, float leftX, float rightX, float rightEdgeX)
         {
             Camera cam = Camera.main;
             float topY = (cam != null ? cam.transform.position.y + cam.orthographicSize : 10f) + 1.0f;
@@ -746,57 +985,59 @@ namespace EmberCorridor
                 float lo = leftX + 1.2f;
                 float hi = Mathf.Max(lo + 0.4f, rightX - 1.2f);
                 float x = Random.Range(lo, hi);
-                return Enemy.Spawn(EnemyKind.Flyer, new Vector2(x, topY + Random.Range(0.2f, 1.6f)));
+                return new Vector2(x, topY + Random.Range(0.2f, 1.6f));
             }
             float rx = rightEdgeX + Random.Range(1.2f, 2.8f);
-            float ry = Random.Range(5.4f, 8.6f);
-            return Enemy.Spawn(EnemyKind.Flyer, new Vector2(rx, ry));
+            float ry = flyer ? Random.Range(5.4f, 8.6f) : Random.Range(5.2f, 8.2f);
+            return new Vector2(rx, ry);
+        }
+
+        private Enemy SpawnFlyer(float leftX, float rightX, float rightEdgeX)
+        {
+            return Enemy.Spawn(EnemyKind.Flyer, RollAirPos(true, leftX, rightX, rightEdgeX));
         }
 
         /// <summary>飞行自爆兵出生点：与飞行怪相同的空中入场（一半从屏幕上方，一半从右侧高处）。</summary>
         private Enemy SpawnBomberAtEdge(float leftX, float rightX, float rightEdgeX)
         {
-            Camera cam = Camera.main;
-            float topY = (cam != null ? cam.transform.position.y + cam.orthographicSize : 10f) + 1.0f;
-            if (Random.value < 0.5f)
-            {
-                float lo = leftX + 1.2f;
-                float hi = Mathf.Max(lo + 0.4f, rightX - 1.2f);
-                float x = Random.Range(lo, hi);
-                return Enemy.Spawn(EnemyKind.Bomber, new Vector2(x, topY + Random.Range(0.2f, 1.6f)));
-            }
-            float rx = rightEdgeX + Random.Range(1.2f, 2.8f);
-            float ry = Random.Range(5.2f, 8.2f);
-            return Enemy.Spawn(EnemyKind.Bomber, new Vector2(rx, ry));
+            return Enemy.Spawn(EnemyKind.Bomber, RollAirPos(false, leftX, rightX, rightEdgeX));
         }
 
         /// <summary>
-        /// 通用持续出怪（防守 / 高分 / 生存共用）：高峰低谷交替，每次一整波同时刷出，间隔短 / 长交替。
+        /// 通用持续出怪（防守 / 高分 / 生存共用）：高峰低谷交替，每波排队后逐只错开出场（v5.0），
+        /// 入场在右侧外地面 / 平台顶 / 破土钻出 / 空中之间分散；间隔短 / 长交替。
         /// </summary>
         private void UpdateContinuousSpawns(float dt, System.Func<EnemyKind> pick, int cap, float intervalScale,
             float rightEdgeX, float leftX, float rightX)
         {
             _spawnCycleTimer += dt;
             _spawnTimer -= dt;
+            if (_pendingSpawns.Count > 0) return;   // v5.0：上一波还在错开出场，不继续排下一波
             if (_spawnTimer > 0f) return;
             if (HardMode)
             {
                 cap += 3;
                 intervalScale *= 0.85f;
             }
-            if (Enemy.All.Count >= cap)
+            int alive = Enemy.All.Count + _pendingSpawns.Count;
+            if (alive >= cap)
             {
                 _spawnTimer = 0.2f;   // 同屏上限，稍后再试
                 return;
             }
             bool peak = IsSpawnPeak;
-            int size = Mathf.Min(RollBurstSize(peak) + (HardMode ? 1 : 0), cap - Enemy.All.Count);
+            int size = Mathf.Min(RollBurstSize(peak) + (HardMode ? 1 : 0), cap - alive);
             if (size <= 0) { _spawnTimer = 0.2f; return; }
-            int groundSlot = 0, shooterSlot = 0;
+
+            PlayerController pc = PlayerController.Instance;
+            float playerX = pc != null ? pc.transform.position.x : (leftX + rightX) * 0.5f;
+            float groundMin = Mathf.Max(leftX + 0.9f, 2.2f);
+            float groundMax = Mathf.Max(groundMin + 1f, rightEdgeX - 1.6f);
+            float delay = 0f;
             for (int i = 0; i < size; i++)
             {
-                Enemy e = SpawnEnemyAtEdge(pick(), rightEdgeX, leftX, rightX, ref groundSlot, ref shooterSlot);
-                if (e != null) _spawnedTotal++;
+                if (i > 0) delay += Random.Range(SpawnStaggerMin, SpawnStaggerMax);
+                QueueEnemy(pick(), rightEdgeX, leftX, rightX, groundMin, groundMax, playerX, delay);
             }
             _lastBurstSize = size;
             _spawnBurstCount++;
@@ -827,6 +1068,7 @@ namespace EmberCorridor
             _zoneSpawnedCount = 0;
             _zoneSpawnTimer = 0f;
             _zoneWaveTimer = 0f;
+            _shooterSpots.Clear();
             if (CameraFollow.Instance != null)
                 CameraFollow.Instance.SetBounds(0f, Def.width, -1.5f, Def.height);
         }
@@ -1022,17 +1264,20 @@ namespace EmberCorridor
             SurvivalWaveEscort(wave, out flyers, out bombers);
             int cap = SurvivalAliveCap(wave);
             float edgeX = Def.width - 1.2f;
+            PlayerController pc = PlayerController.Instance;
+            float playerX = pc != null ? pc.transform.position.x : edgeX * 0.5f;
+            float delay = 0f;
             for (int i = 0; i < flyers; i++)
             {
-                if (Enemy.All.Count >= cap) break;
-                Enemy e = SpawnFlyer(1.2f, edgeX, edgeX);
-                if (e != null) _spawnedTotal++;
+                if (Enemy.All.Count + _pendingSpawns.Count >= cap) break;
+                QueueEnemy(EnemyKind.Flyer, edgeX, 1.2f, edgeX, 1.2f, edgeX - 1.4f, playerX, delay);
+                delay += Random.Range(SpawnStaggerMin, SpawnStaggerMax);
             }
             for (int i = 0; i < bombers; i++)
             {
-                if (Enemy.All.Count >= cap) break;
-                Enemy e = SpawnBomberAtEdge(1.2f, edgeX, edgeX);
-                if (e != null) _spawnedTotal++;
+                if (Enemy.All.Count + _pendingSpawns.Count >= cap) break;
+                QueueEnemy(EnemyKind.Bomber, edgeX, 1.2f, edgeX, 1.2f, edgeX - 1.4f, playerX, delay);
+                delay += Random.Range(SpawnStaggerMin, SpawnStaggerMax);
             }
         }
 
@@ -1087,17 +1332,17 @@ namespace EmberCorridor
 
         private void SpawnDefendElite()
         {
-            for (int i = 0; i < 3; i++)
+            // v5.0：精英波同样排队错开出场（不再同一帧挤成一排）
+            float edgeX = Def.width - 1.2f;
+            PlayerController pc = PlayerController.Instance;
+            float playerX = pc != null ? pc.transform.position.x : Def.width * 0.5f;
+            float delay = 0f;
+            for (int i = 0; i < 5; i++)
             {
-                if (Enemy.All.Count >= Def.defendMaxAlive) break;
-                Enemy.Spawn(EnemyKind.Shield, new Vector2(RightSpawnX(0.2f + i * 0.6f), 0f));
-                _spawnedTotal++;
-            }
-            for (int i = 0; i < 2; i++)
-            {
-                if (Enemy.All.Count >= Def.defendMaxAlive) break;
-                Enemy.Spawn(EnemyKind.Rusher, new Vector2(RightSpawnX(2.2f + i * 0.6f), 0f));
-                _spawnedTotal++;
+                if (Enemy.All.Count + _pendingSpawns.Count >= Def.defendMaxAlive) break;
+                EnemyKind kind = i < 3 ? EnemyKind.Shield : EnemyKind.Rusher;
+                QueueEnemy(kind, edgeX, 1.2f, edgeX, 2.2f, edgeX - 1.4f, playerX, delay);
+                delay += Random.Range(SpawnStaggerMin, SpawnStaggerMax);
             }
         }
 

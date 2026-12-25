@@ -3,6 +3,18 @@ using UnityEngine;
 
 namespace EmberCorridor
 {
+    /// <summary>
+    /// 敌人入场方式（v5.0）：从屏幕右侧外地面走入 / 从场景内平台顶出现（随后走下或跳下）/
+    /// 从地面破土钻出（短硬直 + 尘土提示，不贴脸）/ 从空中飞入（飞行怪 / 飞行自爆兵）。
+    /// </summary>
+    public enum SpawnEntry
+    {
+        Edge,
+        PlatformDrop,
+        Burrow,
+        Air
+    }
+
     /// <summary>敌人种类：冲锋兵（近身）、射手（远程）、盾兵（正面减伤）、Boss（守门巨像）、飞行怪（空中远程）、飞行自爆兵（追踪自爆，仅第三章 / 困难模式）。</summary>
     public enum EnemyKind
     {
@@ -139,6 +151,7 @@ namespace EmberCorridor
         public const float BossBeamSlowDuration = 2.5f;     // 命中后减速持续时间
         public const float BossBeamSlowFactor = 0.6f;       // 减速倍率：移动速度 ×0.6（−40%）
         public const float BossCloneHpRatio = 0.10f;      // 分身血量 = 单条血条 10%（单条血条翻倍后保持分身可清）
+        public const float BossCloneShootInterval = 1.8f; // 分身远程射击间隔（秒）：分身既追近战也会定期朝玩家发射弹丸
 
         // ---- 追踪激光（瞄准玩家 → 准星锁定闪烁 → 沿整条路径发射法术激光）----
         public const float BossAimTrackTime = 1.0f;         // 准星跟随玩家移动的时长
@@ -231,6 +244,13 @@ namespace EmberCorridor
             }
         }
         public bool IsFlyer { get { return Kind == EnemyKind.Flyer; } }
+        /// <summary>本敌人的入场方式（v5.0，由 LevelManager 生成时标记）。</summary>
+        public SpawnEntry Entry { get; set; }
+        /// <summary>破土钻出的硬直 / 出土动画时长（秒）。</summary>
+        public const float BurrowDuration = 0.55f;
+        /// <summary>是否正在破土钻出（身体从地下升起，期间站定不动、不出手）。</summary>
+        public bool IsBurrowing { get { return _burrowTimer > 0f; } }
+        public float BurrowRemaining { get { return _burrowTimer; } }
         /// <summary>飞行怪是否正在攻击动作中（小幅上下飞）。</summary>
         public bool IsFlyerBobbing { get { return Kind == EnemyKind.Flyer && _flyerBobbing; } }
         public bool IsBomber { get { return Kind == EnemyKind.Bomber; } }
@@ -361,6 +381,9 @@ namespace EmberCorridor
         private float _flashTimer;
         private float _attackTimer;       // 岩土山嘲讽攻击的冷却
         private float _meleeWindup;       // >0 表示正在近战前摇
+        private float _burrowTimer;       // >0 表示正在破土钻出（v5.0 入场）
+        private float _burrowTotal;
+        private float _burrowOffset;      // 身体视觉的 y 偏移（从 -Height 升到 0）
         private float _leapWindup;        // >0 表示正在跳扑前摇
         private float _leapWindupTotal;
         private float _leapCd;            // 跳扑冷却
@@ -496,6 +519,12 @@ namespace EmberCorridor
             // 远程攻击间隔（射手 / 飞行怪攻速加快）与首次抬手时间：同种怪首次出手有小幅差别（间隔 × 0.75~1.25）
             if (kind == EnemyKind.Shooter) e._shootInterval = ShooterInterval;
             else if (kind == EnemyKind.Flyer) e._shootInterval = FlyerInterval;
+            else if (kind == EnemyKind.Boss && asClone)
+            {
+                // 分身：除近战追击外也会远程射击，弹丸伤害与射手子弹同档（touch 已含关卡伤害倍率）
+                e._shootInterval = BossCloneShootInterval;
+                e._bulletDamage = touch;
+            }
             e._shootTimer = e._shootInterval * Random.Range(FirstAttackMinMul, FirstAttackMaxMul);
 
             // 近战前摇 / 攻击间隔：冲锋兵快而短，盾兵与 Boss 前摇更长、间隔更久
@@ -808,6 +837,20 @@ namespace EmberCorridor
             _meleeWindupTotal = 0f;
         }
 
+        /// <summary>
+        /// 破土钻出（v5.0 入场方式 Burrow）：从地下升起（身体视觉从脚下升到正常位置），
+        /// 期间站定不出手；结束后正常行动。生成点会由 LevelManager 选在离玩家 ≥ 5.5 格的安全地面。
+        /// </summary>
+        public void BeginBurrow(float duration = BurrowDuration)
+        {
+            _burrowTimer = Mathf.Max(0.05f, duration);
+            _burrowTotal = _burrowTimer;
+            _burrowOffset = -Height;
+            Vector2 p = new Vector2(transform.position.x, 0.12f);
+            FlashEffect.Spawn(p, 1.15f, new Color(0.72f, 0.62f, 0.44f, 0.85f), 0.30f);
+            FloatingText.Spawn(p + Vector2.up * 0.55f, "破土！", new Color(0.86f, 0.74f, 0.50f, 1f), 0.7f);
+        }
+
         /// <summary>打断跳扑（冰冻 / 眩晕 / 死亡时调用）。</summary>
         private void CancelLeap()
         {
@@ -843,6 +886,22 @@ namespace EmberCorridor
             bool hasPlayer = player != null && !(player.Health != null && player.Health.IsDead);
 
             Vector2 v = _rb.GetVelocity();
+
+            // 破土钻出（v5.0 入场方式）：从地下升起，期间站定不出手；结束后正常行动
+            if (_burrowTimer > 0f)
+            {
+                _burrowTimer -= dt;
+                float k = _burrowTotal > 0.01f ? 1f - Mathf.Clamp01(_burrowTimer / _burrowTotal) : 1f;
+                _burrowOffset = Mathf.Lerp(-Height, 0f, k);
+                CancelMeleeWindup();
+                if (Kind != EnemyKind.Flyer && Kind != EnemyKind.Bomber)
+                {
+                    v.x = 0f;
+                    _rb.SetVelocity(v);
+                }
+                UpdateVisual();
+                return;
+            }
 
             // 飞行自爆兵：独立 AI（追踪玩家 → 接触后停在原地引信倒计时 → 自爆），不走近战 / 远程逻辑
             if (Kind == EnemyKind.Bomber)
@@ -894,6 +953,9 @@ namespace EmberCorridor
             if (Kind == EnemyKind.Flyer) UpdateFlyer(dt, v, toPlayer, player);
             else if (Kind == EnemyKind.Shooter) UpdateShooter(dt, v, toPlayer, player, rock);
             else UpdateWalker(dt, v, toPlayer, player, rock, Kind == EnemyKind.Shield);
+
+            // 首领分身：在近战追击之外，定期朝玩家发射弹丸（被岩土山嘲讽时专心拆山，不远程）
+            if (_isClone && rock == null) UpdateCloneRanged(dt, toPlayer, player);
 
             UpdateMeleeAttack(dt, player);
             UpdateVisual();
@@ -981,6 +1043,9 @@ namespace EmberCorridor
                 if (_iceVisual.activeSelf != showIce) _iceVisual.SetActive(showIce);
             }
             if (_sr == null) return;
+            // 破土钻出：根物体（物理位置）保持在地面，只把身体视觉从脚下升上来
+            if (_sr.transform.localPosition.y != _burrowOffset)
+                _sr.transform.localPosition = new Vector3(0f, _burrowOffset, 0f);
 
             // 分身阶段：本体隐匿（半透明幽灵态，不可选中）
             if (IsBoss && _untargetable)
@@ -1116,7 +1181,7 @@ namespace EmberCorridor
             }
 
             if (_meleeCd > 0f) return;               // 攻击间隔中：贴身也不会掉血
-            if (IsBoss && (_bossState != BossState.Idle || _untargetable || _barBreakTimer > 0f)) return;   // Boss 招式 / 硬直 / 隐匿期间不另外起手近战
+            if (IsBoss && (_bossState != BossState.Idle || _barBreakTimer > 0f)) return;   // Boss 招式 / 硬直期间不另外起手近战（分身阶段隐匿时仍会近战）
 
             // v4.9：玩家在近战范围，或面前有矮墙（近战怪拆墙）→ 进入前摇
             bool wallAhead = !IsBoss && CheckLowWallAhead(_facing) != null;
@@ -1948,6 +2013,27 @@ namespace EmberCorridor
             Projectile.LaunchEnemy(origin, dirVec, _bulletSpeed, _bulletDamage * OutDamageMul);
         }
 
+
+        // ------------------------------------------------------------------
+        // 首领分身：近战追击之外，定期朝玩家发射弹丸（与射手同一套子弹，会被矮墙 / 高台掩体挡下）
+        // ------------------------------------------------------------------
+        private void UpdateCloneRanged(float dt, Vector2 toPlayer, PlayerController player)
+        {
+            if (_meleeWindup > 0f) return;          // 近战前摇中不放远程
+            _shootTimer -= dt;
+            if (_shootTimer > 0f) return;
+
+            Vector2 target = (Vector2)player.transform.position;
+            Vector2 dirVec = target - Center;
+            if (Mathf.Abs(dirVec.x) > 12f || Mathf.Abs(dirVec.y) > 8f) { _shootTimer = 0.25f; return; }
+            if (!HasLineOfSight(Center, target)) { _shootTimer = 0.25f; return; }
+
+            _shootTimer = _shootInterval * Random.Range(0.85f, 1.15f) / Mathf.Max(0.2f, AtkSpeedMul);
+            if (dirVec.sqrMagnitude < 0.0001f) dirVec = Vector2.left;
+            dirVec.Normalize();
+            Vector2 origin = Center + dirVec * 0.9f;
+            Projectile.LaunchEnemy(origin, dirVec, _bulletSpeed, _bulletDamage * OutDamageMul);
+        }
 
         /// <summary>射手到目标之间是否没有实心掩体（矮墙 / 可破坏高台）遮挡。</summary>
         private bool HasLineOfSight(Vector2 from, Vector2 to)

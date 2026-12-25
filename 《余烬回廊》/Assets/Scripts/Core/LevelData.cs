@@ -63,6 +63,52 @@ namespace EmberCorridor
         public float topY;
     }
 
+    /// <summary>主题地形种类（v5.0）：每个推进关每种地形最多出现 1 次，三个战区各分到不同的组合。</summary>
+    public enum TerrainKind
+    {
+        Thin,      // 单向薄平台（高 2.3）
+        High,      // 可破坏高台（高 4.3）
+        Wall,      // 矮墙 / 掩体（高 1.4，只挡敌方子弹，可被近战拆掉）
+        Rock,      // 可击落吊石
+        Hazard,    // 地面危险区（荆棘 / 熔岩 / 虚空裂隙）
+        Updraft    // 上升气流（林间风涡 / 热风井 / 虚空升流）
+    }
+
+    /// <summary>上升气流区域（v5.0 新地形）：站在区域内被持续托起，可借高度差上平台 / 跨越障碍。</summary>
+    public class UpdraftSpec
+    {
+        public float x;          // 中心 x
+        public float width = 2.0f;
+        public float height = 5.2f;   // 气流柱高度（从地面 0 到顶）
+    }
+
+    /// <summary>地面危险区（v5.0 新地形）：玩家进入持续受伤；敌人进入同样持续掉血（可被击退进去地形杀）。</summary>
+    public class HazardSpec
+    {
+        public float x;          // 中心 x
+        public float width = 2.4f;
+        public float height = 0.42f;
+    }
+
+    /// <summary>
+    /// 章节环境主题（v5.0）：背景环境名 + 6 种地形在本章的专属叫法与配色。
+    /// 「对应主题只能出现对应地形」：每章地形池由该主题定义（外观、名称不同，机制相同），推进关每关 6 种各 1 个。
+    /// </summary>
+    public class ChapterEnv
+    {
+        public string name;          // 背景环境名
+        public string subtitle;      // 一句环境说明
+        /// <summary>地形在本章的称呼：顺序为 薄平台 / 可破坏高台 / 矮墙 / 吊石 / 危险区 / 上升气流。</summary>
+        public string[] terrainNames;
+        public Color groundColor, thinColor, highColor, wallColor, rockColor, hazardColor, updraftColor;
+
+        public string TerrainName(TerrainKind kind)
+        {
+            int i = (int)kind;
+            return terrainNames != null && i >= 0 && i < terrainNames.Length ? terrainNames[i] : kind.ToString();
+        }
+    }
+
     /// <summary>敌人出生点：x 是横坐标，feetY 是脚底所在高度。</summary>
     public class SpawnSpec
     {
@@ -109,6 +155,12 @@ namespace EmberCorridor
         public readonly List<SpawnSpec> spawns = new List<SpawnSpec>();
         /// <summary>可击落吊石（v4.8 新地形）：玩家击落后砸击下方敌人。</summary>
         public readonly List<DropRockSpec> dropRocks = new List<DropRockSpec>();
+        /// <summary>上升气流区域（v5.0 新地形）。</summary>
+        public readonly List<UpdraftSpec> updrafts = new List<UpdraftSpec>();
+        /// <summary>地面危险区（v5.0 新地形）。</summary>
+        public readonly List<HazardSpec> hazards = new List<HazardSpec>();
+        /// <summary>环境主题下标（0..2；-1 = 通用 / 挑战模式）。</summary>
+        public int envIndex = 0;
         /// <summary>关卡开场提示（v4.8 教学用；空字符串 = 不显示）。</summary>
         public string introHint = "";
         /// <summary>推进关的遭遇战区（防守 / 首领关为空）；spawns 为全部战区敌人的总数记录。</summary>
@@ -172,6 +224,60 @@ namespace EmberCorridor
             "裂隙化身"
         };
 
+        /// <summary>
+        /// 章节背景环境主题（v5.0）：三名环境名 + 地形称呼 + 配色。
+        /// 第一章「暮霭枯林」/ 第二章「熔炉地窟」/ 第三章「裂界王庭」——中世纪法术题材，无现代元素。
+        /// 地形机制三章共用，名称与配色按主题变化（同种地形在不同背景下有不同表现形式）。
+        /// </summary>
+        public static readonly ChapterEnv[] ChapterEnvs =
+        {
+            new ChapterEnv
+            {
+                name = "暮霭枯林",
+                subtitle = "破败城堡外的枯林、残垣与吊木",
+                terrainNames = new[] { "枯枝栈道", "朽木哨台", "残垣断壁", "枯木吊石", "荆棘丛", "林间风涡" },
+                groundColor = new Color(0.20f, 0.23f, 0.21f, 1f),
+                thinColor = new Color(0.34f, 0.39f, 0.30f, 1f),
+                highColor = new Color(0.44f, 0.35f, 0.24f, 1f),
+                wallColor = new Color(0.37f, 0.36f, 0.33f, 1f),
+                rockColor = new Color(0.43f, 0.37f, 0.27f, 1f),
+                hazardColor = new Color(0.36f, 0.47f, 0.20f, 1f),
+                updraftColor = new Color(0.66f, 0.80f, 0.62f, 1f)
+            },
+            new ChapterEnv
+            {
+                name = "熔炉地窟",
+                subtitle = "地底熔炉、铁渣栈桥与熔岩暗河",
+                terrainNames = new[] { "铁栅栈桥", "炉台", "铁砧掩体", "熔铁吊桶", "熔岩池", "地热热风井" },
+                groundColor = new Color(0.25f, 0.21f, 0.20f, 1f),
+                thinColor = new Color(0.42f, 0.29f, 0.22f, 1f),
+                highColor = new Color(0.52f, 0.28f, 0.17f, 1f),
+                wallColor = new Color(0.33f, 0.29f, 0.29f, 1f),
+                rockColor = new Color(0.52f, 0.26f, 0.16f, 1f),
+                hazardColor = new Color(0.95f, 0.42f, 0.12f, 1f),
+                updraftColor = new Color(0.94f, 0.66f, 0.38f, 1f)
+            },
+            new ChapterEnv
+            {
+                name = "裂界王庭",
+                subtitle = "虚空裂隙中的碎裂王座与浮空残庭",
+                terrainNames = new[] { "浮空石板", "裂纹祭台", "碎碑残柱", "悬空晶石", "虚空裂隙", "虚空升流" },
+                groundColor = new Color(0.21f, 0.20f, 0.28f, 1f),
+                thinColor = new Color(0.37f, 0.32f, 0.52f, 1f),
+                highColor = new Color(0.43f, 0.33f, 0.56f, 1f),
+                wallColor = new Color(0.33f, 0.31f, 0.41f, 1f),
+                rockColor = new Color(0.56f, 0.44f, 0.75f, 1f),
+                hazardColor = new Color(0.50f, 0.24f, 0.78f, 1f),
+                updraftColor = new Color(0.74f, 0.62f, 0.96f, 1f)
+            }
+        };
+
+        public static ChapterEnv EnvOf(int chapter)
+        {
+            if (chapter < 0 || chapter >= ChapterEnvs.Length) return null;
+            return ChapterEnvs[chapter];
+        }
+
         private static readonly Color[] ChapterBackgrounds =
         {
             new Color(0.06f, 0.08f, 0.12f, 1f),
@@ -202,6 +308,7 @@ namespace EmberCorridor
 
                     d.chapter = ch;
                     d.stage = st;
+                    d.envIndex = ch;
                     d.chapterTitle = ChapterTitles[ch];
                     list.Add(d);
                 }
@@ -247,28 +354,27 @@ namespace EmberCorridor
                 finishX = 72.5f,
                 enemyHpMul = 1f,
                 enemyDmgMul = 1f,
-                introHint = "站上平台朝下射击可获得高地优势（+15% 伤害）；可破坏高台更强（+25% 且装填更快）并能挡下敌方子弹。"
+                introHint = "站上平台朝下射击有高地优势（+15% 伤害）；可破坏高台更强（+25% 且装填更快）并能挡下敌方子弹；上升气流会托起你，荆棘丛会持续伤人。"
             };
 
-            // 地面分成三段，中间两道 3.5 宽的缺口（跳一下就过）；
-            // 最左 / 最右两段向关卡边界外延伸（v4.6），配合边界挡板（LevelManager.BuildBoundaryWalls），
-            // 玩家不会因为太靠左或太靠右走出地面掉下去
+            // 地面分段 + 缺口（最左 / 最右两段向关卡边界外延伸，配合边界挡板不会掉出地图）；
+            // v5.0：保留前两道教学缺口 22–25.5 / 46–49.5，第三战区再补一道缺口 62.4–65.8
             const float edgePad = EdgePad;
             d.platforms.Add(PlatformSpec.Ground(-edgePad, 22f));
             d.platforms.Add(PlatformSpec.Ground(25.5f, 46f));
-            d.platforms.Add(PlatformSpec.Ground(49.5f, 74f + edgePad));
+            d.platforms.Add(PlatformSpec.Ground(49.5f, 62.4f));
+            d.platforms.Add(PlatformSpec.Ground(65.8f, 74f + edgePad));
 
-            // 薄平台与可破坏高台
+            // v5.0：暮霭枯林主题 6 种地形各 1 个（整关不重复），三个战区各分到一组不同地形
+            // 战区 1：枯枝栈道（薄平台 12，顶 2.4）+ 朽木哨台（可破坏高台 18.5，顶 4.4）
             d.platforms.Add(PlatformSpec.Thin(12f, 2.4f, 5f));
             d.platforms.Add(PlatformSpec.High(18.5f, 4.4f, 4f));
-
-            d.platforms.Add(PlatformSpec.Thin(30f, 2.2f, 5f));
-            d.platforms.Add(PlatformSpec.High(35f, 4.4f, 4f));
-            d.platforms.Add(PlatformSpec.Thin(40.5f, 2.2f, 5f));
-
-            d.platforms.Add(PlatformSpec.Thin(54f, 2.4f, 5.5f));
-            d.platforms.Add(PlatformSpec.High(61.5f, 4.4f, 4f));
-            d.platforms.Add(PlatformSpec.Thin(67.5f, 2.3f, 5f));
+            // 战区 2：枯木吊石（33）+ 残垣断壁（矮墙 38）
+            d.dropRocks.Add(new DropRockSpec { x = 33f, topY = 4.7f });
+            d.platforms.Add(PlatformSpec.LowWall(38f, 1.4f, 2.2f));
+            // 战区 3：荆棘丛（危险区 54）+ 林间风涡（上升气流 59）
+            d.hazards.Add(new HazardSpec { x = 54f, width = 2.4f });
+            d.updrafts.Add(new UpdraftSpec { x = 59f, width = 2.0f, height = 5.2f });
 
             // 3 个遭遇战区（每个战区 2 波，从屏幕右侧进场；清空后放行），共 46 只
             BuildAdvanceZones(d, 0, 0, new System.Random(101));
@@ -334,8 +440,34 @@ namespace EmberCorridor
             }
         }
 
+        /// <summary>把一种主题地形摆到指定横坐标（v5.0：每种地形每关最多出现一次）。</summary>
+        private static void PlaceThemeTerrain(LevelDef d, TerrainKind kind, float x)
+        {
+            switch (kind)
+            {
+                case TerrainKind.Thin:
+                    d.platforms.Add(PlatformSpec.Thin(x, 2.3f, 5.0f));
+                    break;
+                case TerrainKind.High:
+                    d.platforms.Add(PlatformSpec.High(x, 4.3f, 3.8f));
+                    break;
+                case TerrainKind.Wall:
+                    d.platforms.Add(PlatformSpec.LowWall(x, 1.4f, 2.2f));
+                    break;
+                case TerrainKind.Rock:
+                    d.dropRocks.Add(new DropRockSpec { x = x, topY = 4.7f });
+                    break;
+                case TerrainKind.Hazard:
+                    d.hazards.Add(new HazardSpec { x = x, width = 2.4f });
+                    break;
+                case TerrainKind.Updraft:
+                    d.updrafts.Add(new UpdraftSpec { x = x, width = 2.0f, height = 5.2f });
+                    break;
+            }
+        }
+
         // ------------------------------------------------------------------
-        // 推进型：按章节 / 关卡种子生成（地面分段 + 薄平台 + 高台 + 遭遇战区）
+        // 推进型：按章节 / 关卡种子生成（地面分段 + 章节主题 6 种地形 + 遭遇战区）
         // ------------------------------------------------------------------
         private static LevelDef BuildAdvance(int ch, int st)
         {
@@ -369,9 +501,16 @@ namespace EmberCorridor
             d.description = descPool[(ch + st) % descPool.Length];
 
             // 3 个遭遇战区：每个战区 2 波、从屏幕右侧进场，清空后放行；章节越高每波多 1 只
-            // v4.8：先算战区，再按战区布置地形——每个战区固定包含：
-            //   1 个矮墙掩体（只挡敌方子弹，可被近战怪拆掉）+ 1 块薄平台 + 1 块可破坏高台 + 1 个可击落吊石 + 1 道地面缺口（危险区）
+            // v5.0：按章节主题地形池布置地形——每关 6 种地形各 1 个（整关不重复），按关卡种子打乱后
+            // 3 个战区各分 2 种不同地形（每个战区组合都不同），外加每个战区 1 道地面缺口
             BuildAdvanceZones(d, ch, st, rng);
+
+            TerrainKind[] pool = { TerrainKind.Thin, TerrainKind.High, TerrainKind.Wall, TerrainKind.Rock, TerrainKind.Hazard, TerrainKind.Updraft };
+            for (int i = pool.Length - 1; i > 0; i--)
+            {
+                int j = rng.Next(i + 1);
+                TerrainKind tmp = pool[i]; pool[i] = pool[j]; pool[j] = tmp;
+            }
 
             const float gapWidth = 3.4f;
             float cursor = -EdgePad;   // 当前地面段左端（第一段向关卡左边界外延伸）
@@ -384,15 +523,11 @@ namespace EmberCorridor
                 float gapEnd = gapStart + gapWidth;
                 d.platforms.Add(PlatformSpec.Ground(cursor, gapStart));
 
-                // 战区战术地形（全部在缺口左侧的连续地面上，位置固定、不再随机偏移）
-                float coverX = zone.triggerX + zoneW * 0.16f;
-                float thinX = zone.triggerX + zoneW * 0.33f;
-                float highX = zone.triggerX + zoneW * 0.47f;
-                float rockX = zone.triggerX + zoneW * 0.60f;
-                d.platforms.Add(PlatformSpec.LowWall(coverX, 1.4f, 2.2f));
-                d.platforms.Add(PlatformSpec.Thin(thinX, 2.3f, 5.0f));
-                d.platforms.Add(PlatformSpec.High(highX, 4.3f, 3.8f));
-                d.dropRocks.Add(new DropRockSpec { x = rockX, topY = 4.7f });
+                // 战区地形：缺口左侧两个槽位（每个战区 2 种不同地形）
+                float slotA = zone.triggerX + zoneW * 0.24f;
+                float slotB = zone.triggerX + zoneW * 0.49f;
+                PlaceThemeTerrain(d, pool[z * 2], slotA);
+                PlaceThemeTerrain(d, pool[z * 2 + 1], slotB);
 
                 cursor = gapEnd;
             }
@@ -428,12 +563,13 @@ namespace EmberCorridor
             // 任何角色都不会从地面边缘掉出平台
             const float edgePad = EdgePad;
             d.platforms.Add(PlatformSpec.Ground(-edgePad, 26f + edgePad));
-            d.platforms.Add(PlatformSpec.Thin(5f, 2.2f, 4.8f));
-            d.platforms.Add(PlatformSpec.Thin(21f, 2.2f, 4.8f));
+            // v5.0：本章主题 6 种地形各 1 个（去掉重复的薄平台）
+            d.platforms.Add(PlatformSpec.Thin(6f, 2.2f, 4.8f));
             d.platforms.Add(PlatformSpec.High(13f, 4.0f, 4.2f));
-            // v4.8：右侧矮墙掩体（玩家出生点右前方，只挡右侧射手的子弹，可被近战怪拆掉）+ 右上方可击落吊石
-            d.platforms.Add(PlatformSpec.LowWall(18f, 1.4f, 2.2f));
+            d.platforms.Add(PlatformSpec.LowWall(19f, 1.4f, 2.2f));
             d.dropRocks.Add(new DropRockSpec { x = 24f, topY = 4.8f });
+            d.hazards.Add(new HazardSpec { x = 10f, width = 2.2f });
+            d.updrafts.Add(new UpdraftSpec { x = 16f, width = 2.0f, height = 4.8f });
             return d;
         }
 
@@ -461,16 +597,16 @@ namespace EmberCorridor
                 defendDuration = duration,
                 defendMaxAlive = maxAlive,
                 enemyHpMul = 1f,
-                enemyDmgMul = 1f
+                enemyDmgMul = 1f,
+                envIndex = -1   // 挑战模式无章节环境主题，使用通用配色
             };
 
             // 挑战竞技场与防守关同样：地面向边界外延伸 + 边界挡板，不会有能掉出去的地面边缘
             const float edgePad = EdgePad;
             d.platforms.Add(PlatformSpec.Ground(-edgePad, 26f + edgePad));
+            // v5.0：每种地形最多 1 个（去掉重复的薄平台，不再放置章节专属的危险区 / 气流）
             d.platforms.Add(PlatformSpec.Thin(5f, 2.2f, 4.8f));
-            d.platforms.Add(PlatformSpec.Thin(21f, 2.2f, 4.8f));
             d.platforms.Add(PlatformSpec.High(13f, 4.0f, 4.2f));
-            // v4.8：与防守关一致——矮墙掩体 + 可击落吊石
             d.platforms.Add(PlatformSpec.LowWall(18f, 1.4f, 2.2f));
             d.dropRocks.Add(new DropRockSpec { x = 24f, topY = 4.8f });
             return d;
@@ -505,15 +641,10 @@ namespace EmberCorridor
             const float edgePad = EdgePad;
             d.platforms.Add(PlatformSpec.Ground(-edgePad, levelWidth + edgePad));
 
-            // 横向展开的平台：与推进关一致的三层错落薄平台（全部不可破坏，不挡住走位）
-            d.platforms.Add(PlatformSpec.Thin(9f, 2.4f, 6f));
-            d.platforms.Add(PlatformSpec.Thin(19f, 2.4f, 6f));
-            d.platforms.Add(PlatformSpec.Thin(29f, 2.4f, 6f));
-            d.platforms.Add(PlatformSpec.Thin(14f, 4.2f, 5f));
-            d.platforms.Add(PlatformSpec.Thin(24f, 4.2f, 5f));
-            d.platforms.Add(PlatformSpec.Thin(34f, 4.2f, 5f));
-            // v4.8：场地中段上方悬挂一个可击落吊石（不挡首领走位，击落后砸击范围敌人）
-            d.dropRocks.Add(new DropRockSpec { x = 19f, topY = 5.4f });
+            // v5.0：本章主题地形各 1 个（不再重复 6 块薄平台）；不放可破坏高台 / 矮墙 / 危险区，避免挡首领走位、被打碎或额外掉血
+            d.platforms.Add(PlatformSpec.Thin(16f, 2.4f, 6f));
+            d.dropRocks.Add(new DropRockSpec { x = 24f, topY = 5.4f });
+            d.updrafts.Add(new UpdraftSpec { x = 9f, width = 2.2f, height = 5.4f });
 
             // 首领关不预置小怪：d.spawns 保持为空，小怪全部由首领在战斗中召唤
             return d;

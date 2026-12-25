@@ -29,6 +29,7 @@ namespace EmberCorridor
         private float _barBreakTimer;           // 血条被打空后的短暂硬直 / 无敌
         private bool _bossActionDone;           // 当前招式是否已结算（召唤 / 蓄力释放）
         private int _bossActionStep;            // 招式循环序号
+        private bool _bossCloneCastLaser = true; // 分身阶段本体远程招式交替标记：true = 下一次放追踪激光，false = 蓄力冲击波
         private GameObject _beamWarn;
         private SpriteRenderer _beamWarnSr;
         private int _beamDir = 1;
@@ -95,6 +96,8 @@ namespace EmberCorridor
         {
             _untargetable = false;
             EndAimLaserVisuals();
+            EndBeamWarning();      // 分身阶段本体可能正在蓄力冲击波 / 近战前摇，现身前一并清掉
+            CancelMeleeWindup();
             transform.position = new Vector3(_bossHidePos.x, _bossHidePos.y, transform.position.z);
             if (_col != null) _col.enabled = true;
             if (_rb != null)
@@ -165,8 +168,12 @@ namespace EmberCorridor
                 _rb.bodyType = RigidbodyType2D.Kinematic;
             }
             if (_col != null) _col.enabled = false;
-            _bossState = BossState.Clone;
+            // 本体不再站桩：召唤完成后立刻回到 Idle，由 UpdateBossClonePhase 继续驱动远程 / 近战招式
+            _bossState = BossState.Idle;
             _bossStateTimer = 0f;
+            _bossAtkCd = 0.9f;
+            _bossActionDone = false;
+            _bossCloneCastLaser = true;
             CancelMeleeWindup();
 
             int count = 2 + (DefChapter >= 1 ? 1 : 0);
@@ -285,13 +292,14 @@ namespace EmberCorridor
             _bossStateTimer += dt;
             int dirToPlayer = toPlayer.x >= 0f ? 1 : -1;
 
-            // 分身阶段：本体站定隐匿，由分身作战（Kinematic 刚体不会下落）
+            // 分身阶段：本体隐匿（不可选中、Kinematic 刚体原地不动），但不再站桩发呆——
+            // 继续用追踪激光 / 蓄力冲击波远程施压，玩家贴近时也会进入近战前摇
             if (_untargetable)
             {
-                _rb.SetVelocity(Vector2.zero);
                 // 兜底：场上已没有任何存活分身（例如分身被外部清理 / 击杀通知遗漏）时立刻现身，
                 // 避免本体永久卡在不可选中状态
-                if (ActiveCloneCount == 0) RevealFromClones();
+                if (ActiveCloneCount == 0) { RevealFromClones(); return; }
+                UpdateBossClonePhase(dt, player, dirToPlayer);
                 return;
             }
             // 血条破碎硬直
@@ -410,6 +418,63 @@ namespace EmberCorridor
             }
 
             _rb.SetVelocity(v);
+        }
+
+        /// <summary>
+        /// 分身阶段的本体行为：保持隐匿（不可选中、Kinematic 刚体原地不动），但继续攻击玩家——
+        /// 远程轮换「追踪激光 / 蓄力冲击波」，玩家贴近时照常进入近战前摇（伤害由 UpdateMeleeAttack 结算）。
+        /// 隐匿期间碰撞体关闭，冲撞 / 砸地这类位移招式会穿出竞技场，因此只做原地可用的招式。
+        /// </summary>
+        private void UpdateBossClonePhase(float dt, PlayerController player, int dirToPlayer)
+        {
+            _facing = dirToPlayer;
+            if (_rb != null) _rb.SetVelocity(new Vector2(0f, _rb.GetVelocity().y));
+            if (_barBreakTimer > 0f) return;
+
+            if (_bossState == BossState.AimLaser)
+            {
+                UpdateAimLaserState(player);
+                return;
+            }
+            if (_bossState == BossState.Beam)
+            {
+                if (_beamWarnSr != null)
+                {
+                    float a = 0.16f + 0.14f * Mathf.Abs(Mathf.Sin(Time.time * 16f));
+                    _beamWarnSr.color = new Color(1f, 0.32f, 0.20f, a);
+                }
+                if (!_bossActionDone && _bossStateTimer >= BossBeamChargeTime)
+                {
+                    _bossActionDone = true;
+                    _bossUsedBeam = true;
+                    ReleaseBossBeam(player);
+                    EndBeamWarning();
+                    _bossState = BossState.Idle;
+                    _bossAtkCd = Random.Range(1.3f, 1.9f);
+                }
+                return;
+            }
+
+            // 近战前摇中：站定蓄力，不发起新招式（伤害由 UpdateMeleeAttack 在前摇结束时结算）
+            if (_meleeWindup > 0f) return;
+
+            _bossAtkCd -= dt;
+            if (_bossAtkCd > 0f || _bossState != BossState.Idle) return;
+
+            // 远程招式交替：追踪激光 → 蓄力冲击波 → 追踪激光 ……
+            if (_bossCloneCastLaser)
+            {
+                BeginBossAimLaser(dirToPlayer);
+            }
+            else
+            {
+                _bossState = BossState.Beam;
+                _bossStateTimer = 0f;
+                _bossActionDone = false;
+                _beamDir = dirToPlayer;
+                CreateBeamWarning(dirToPlayer);
+            }
+            _bossCloneCastLaser = !_bossCloneCastLaser;
         }
 
         /// <summary>按固定顺序轮换招式：冲撞 → 追踪激光 → 蓄力冲击波 → 召唤爪牙 → 砸地 → 召唤分身。</summary>

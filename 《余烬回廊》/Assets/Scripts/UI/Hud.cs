@@ -967,7 +967,7 @@ namespace EmberCorridor
                 Box(new Rect(leftX, ry, 4f, chapBarH), accent);
                 Label(new Rect(leftX + 14f, ry, gridW * 0.55f, chapBarH), LevelDatabase.ChapterTitles[ch], 15, ColText);
                 Label(new Rect(leftX, ry, gridW - 12f, chapBarH),
-                    LevelDatabase.ChapterThemes[ch] + " · 首领 " + LevelDatabase.BossNames[ch],
+                    LevelDatabase.ChapterEnvs[ch].name + " · " + LevelDatabase.ChapterThemes[ch] + " · 首领 " + LevelDatabase.BossNames[ch],
                     11, ColDim, TextAnchor.MiddleRight);
 
                 for (int st = 0; st < LevelDatabase.StagesPerChapter; st++)
@@ -1105,7 +1105,7 @@ namespace EmberCorridor
                 Label(new Rect(leftX + 14f, ry, leftW * 0.55f, chapBarH),
                     LevelDatabase.ChapterTitles[ch], 15, ColText);
                 Label(new Rect(leftX, ry, leftW - 12f, chapBarH),
-                    LevelDatabase.ChapterThemes[ch] + " · 首领 " + LevelDatabase.BossNames[ch],
+                    LevelDatabase.ChapterEnvs[ch].name + " · " + LevelDatabase.ChapterThemes[ch] + " · 首领 " + LevelDatabase.BossNames[ch],
                     11, ColDim, TextAnchor.MiddleRight);
 
                 // 7 个关卡按钮

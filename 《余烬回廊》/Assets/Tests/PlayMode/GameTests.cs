@@ -357,7 +357,7 @@ namespace EmberCorridor.Tests
             Assert.AreEqual(3, LevelDatabase.Levels[0].zones.Count, "推进关 3 个遭遇战区");
             int high = 0;
             foreach (PlatformSpec p in LevelDatabase.Levels[0].platforms) if (p.breakable) high++;
-            Assert.AreEqual(3, high);
+            Assert.AreEqual(1, high, "v5.0：1-1 每种地形仅 1 个（可破坏高台 1 块）");
 
             // 飞行怪只从第二章起出现：第一章推进关名册不含飞行怪，第二 / 三章包含
             for (int i = 0; i < LevelDatabase.Levels.Length; i++)
@@ -516,7 +516,7 @@ namespace EmberCorridor.Tests
             Assert.IsNotNull(PlayerController.Instance);
             Assert.AreEqual(0, Enemy.All.Count, "刚进关卡时场上不应有敌人");
             Assert.AreEqual(LevelDatabase.Levels[0].spawns.Count, _gm.Level.PendingSpawnCount, "第一关全部战区敌人应计入待出场数量");
-            Assert.AreEqual(3, BreakablePlatform.All.Count, "第一关应有 3 块可破坏高台");
+            Assert.AreEqual(1, BreakablePlatform.All.Count, "v5.0：第一关每种地形仅 1 个（可破坏高台 1 块，不再重复）");
             Assert.AreEqual(0, _gm.Meta.materials);
 
             // 原地不动一小会儿：仍然不出怪
@@ -1829,6 +1829,7 @@ namespace EmberCorridor.Tests
 
             HashSet<Enemy> seen = new HashSet<Enemy>();
             float minSpawnX = float.MaxValue;
+            int edgeSeen = 0;
             float elapsed = 0f;
             while (elapsed < duration)
             {
@@ -1837,15 +1838,21 @@ namespace EmberCorridor.Tests
                 for (int i = 0; i < Enemy.All.Count; i++)
                 {
                     Enemy e = Enemy.All[i];
-                    if (e != null && seen.Add(e) && !e.IsFlyer && !e.IsBomber) minSpawnX = Mathf.Min(minSpawnX, e.transform.position.x);
+                    if (e != null && seen.Add(e) && !e.IsFlyer && !e.IsBomber && e.Entry == SpawnEntry.Edge)
+                    {
+                        minSpawnX = Mathf.Min(minSpawnX, e.transform.position.x);
+                        edgeSeen++;
+                    }
                 }
                 elapsed += Time.deltaTime;
                 yield return null;
             }
 
             Assert.GreaterOrEqual(seen.Count, minEnemies, "应刷出至少 " + minEnemies + " 只敌人");
-            Assert.Greater(minSpawnX, _gm.Level.Def.width * 0.5f,
-                "地面敌人只应从场地右侧刷出（飞行怪可从屏幕上方出现；实际最靠左的地面出生点 x = " + minSpawnX + "）");
+            // v5.0：只有从右侧地面走入（Edge）的敌人要求在场地右半；平台跳下 / 破土钻出的敌人允许在场地内分散出现
+            if (edgeSeen > 0)
+                Assert.Greater(minSpawnX, _gm.Level.Def.width * 0.5f,
+                    "从右侧地面走入的敌人应刷在场地右半（飞行怪可从屏幕上方出现；实际最靠左的 Edge 出生点 x = " + minSpawnX + "）");
         }
 
         // ==================================================================
@@ -2018,8 +2025,9 @@ namespace EmberCorridor.Tests
 
             HashSet<Enemy> seen = new HashSet<Enemy>();
             float minSpawnOffset = float.MaxValue;
+            int nonEdgeEntries = 0;
 
-            // 走进第一个战区（x ≥ 出生点 + 3）：触发遭遇战，镜头锁到战区右边界，分 2 波从屏幕右侧外刷怪
+            // 走进第一个战区（x ≥ 出生点 + 3）：触发遭遇战，镜头锁到战区右边界，整波排队后错开出场
             MovePlayerAway(LevelDatabase.Levels[0].playerStart.x + LevelManager.SpawnUnlockDistance + 0.4f);
             yield return null;
             Assert.IsTrue(_gm.Level.EncounterActive, "走进战区应触发遭遇战");
@@ -2027,7 +2035,7 @@ namespace EmberCorridor.Tests
             float lockX = _gm.Level.EncounterLockX;
             Assert.Greater(lockX, LevelDatabase.Levels[0].playerStart.x + 10f, "战区应有足够的战斗空间");
 
-            // 模拟玩家清怪：每帧记录新出现的敌人，清场后下一波会继续从右侧刷出；两波清空后战区放行
+            // 模拟玩家清怪：每帧记录新出现的敌人，清场后下一波会继续刷出；两波清空后战区放行
             float deadline = Time.time + 15f;
             while (Time.time < deadline && (_gm.Level.EncounterActive || Enemy.All.Count > 0))
             {
@@ -2038,7 +2046,14 @@ namespace EmberCorridor.Tests
                 {
                     Enemy e = Enemy.All[i];
                     if (e != null && seen.Add(e) && !e.IsFlyer && !e.IsBomber)
-                        minSpawnOffset = Mathf.Min(minSpawnOffset, e.transform.position.x - camRight);
+                    {
+                        // v5.0：只有从右侧地面走入（Edge）的敌人才要求在镜头右缘外；
+                        // 平台顶跳下 / 破土钻出的敌人会在场景内分散入场
+                        if (e.Entry == SpawnEntry.Edge)
+                            minSpawnOffset = Mathf.Min(minSpawnOffset, e.transform.position.x - camRight);
+                        else
+                            nonEdgeEntries++;
+                    }
                 }
                 if (Enemy.All.Count > 0)
                 {
@@ -2050,7 +2065,8 @@ namespace EmberCorridor.Tests
 
             Assert.IsFalse(_gm.Level.EncounterActive, "清空战区全部波次后应放行");
             Assert.Greater(seen.Count, 8, "一路往右推进应陆续有敌人出场（实际 " + seen.Count + " 只，已生成 " + _gm.Level.SpawnedTotal + "）");
-            Assert.Greater(minSpawnOffset, 0.1f, "新出场的敌人都应出现在镜头右边缘（屏幕右侧）之外，实际最小偏移 " + minSpawnOffset.ToString("0.00"));
+            Assert.Greater(minSpawnOffset, 0.1f, "从右侧地面走入（Edge）的敌人都应出现在镜头右边缘（屏幕右侧）之外，实际最小偏移 " + minSpawnOffset.ToString("0.00"));
+            Assert.Greater(nonEdgeEntries, 0, "应出现从平台跳下 / 破土钻出的入场方式（不再全部挤在右侧地面）");
         }
 
         // ==================================================================
@@ -2223,6 +2239,22 @@ namespace EmberCorridor.Tests
         {
             yield return Boot();
             yield return StartCleanLevel(0);
+            // v5.0：1-1 每种地形只保留 1 块可破坏高台（18.5）；这里补一块远处的临时高台，验证爆炸范围外的高台不受影响
+            GameObject farGo = new GameObject("FarBreakableHigh");
+            farGo.transform.position = new Vector3(35f, 4.4f - 0.25f, 0f);
+            SpriteFactory.AddSquare(farGo, new Color(0.45f, 0.37f, 0.28f, 1f), 1, 4f, 0.5f);
+            BoxCollider2D farCol = farGo.AddComponent<BoxCollider2D>();
+            farCol.size = Vector2.one;
+            farGo.AddComponent<GroundMarker>();
+            for (int ci = 0; ci < 10; ci++)
+            {
+                GameObject cr = SpriteFactory.CreateVisual(farGo.transform, "Crack" + ci, Vector3.zero, 0.08f, 0.2f,
+                    new Color(0.10f, 0.07f, 0.05f, 0.8f), 3);
+                cr.SetActive(false);
+            }
+            BreakablePlatform farInit = farGo.AddComponent<BreakablePlatform>();
+            farInit.Init(3f, new Color(0.45f, 0.37f, 0.28f, 1f));
+            yield return null;
             PlayerController p = PlayerController.Instance;
             MovePlayerAway(16f);   // 站在高台（18.5，顶面 4.4）左下方的地面
             yield return new WaitForSeconds(0.2f);
@@ -3008,6 +3040,63 @@ namespace EmberCorridor.Tests
             float hpBefore = boss.Health.currentHp;
             boss.TakeDamage(10f, DamageSource.Gun, 1f);
             Assert.Less(boss.Health.currentHp, hpBefore, "本体现身后应能受到伤害");
+        }
+
+        // ==================================================================
+        // 42b. 分身阶段本体不再站桩：继续远程（追踪激光 / 蓄力冲击波）与近战；分身也会远程射击
+        // ==================================================================
+        [UnityTest]
+        public IEnumerator Boss_ClonePhase_BossKeepsAttacking_AndClonesShoot()
+        {
+            yield return Boot();
+            _gm.StartLevel(LevelDatabase.IndexOf(0, 6));
+            yield return null;
+            Enemy boss = Enemy.Boss;
+            PlayerController p = PlayerController.Instance;
+            Assert.IsNotNull(boss);
+
+            // 直接进入召唤分身
+            SetPrivateField(boss, "_bossActionStep", 5);
+            SetPrivateField(boss, "_bossAtkCd", 0f);
+            float wait = 0f;
+            while (!boss.IsUntargetable && wait < 2f) { wait += Time.deltaTime; yield return null; }
+            Assert.IsTrue(boss.IsUntargetable, "首领应进入分身阶段");
+
+            List<Enemy> clones = new List<Enemy>();
+            for (int i = 0; i < Enemy.All.Count; i++)
+                if (Enemy.All[i] != null && Enemy.All[i].IsClone) clones.Add(Enemy.All[i]);
+            Assert.GreaterOrEqual(clones.Count, 2, "应召出至少 2 个分身");
+
+            // 把玩家放到最左侧分身左边 4 格（同一地面）：保证分身在射程内且视线不被掩体挡住
+            float leftCloneX = float.MaxValue;
+            for (int i = 0; i < clones.Count; i++) leftCloneX = Mathf.Min(leftCloneX, clones[i].transform.position.x);
+            p.transform.position = new Vector3(leftCloneX - 4f, clones[0].transform.position.y - 0.8f, 0f);
+
+            float[] lastShootTimer = new float[clones.Count];
+            for (int i = 0; i < clones.Count; i++) lastShootTimer[i] = clones[i].ShootTimerRemaining;
+
+            bool bossAttacked = false, cloneShot = false;
+            float t0 = Time.time;
+            while (Time.time - t0 < 6f && boss.IsUntargetable)
+            {
+                p.Health.Heal(100f);   // 测试不关心玩家死活，避免玩家阵亡后敌人 AI 提前返回
+
+                if (boss.IsChargingBeam || boss.IsAimingLaser || boss.IsMeleeWindingUp) bossAttacked = true;
+
+                for (int i = 0; i < clones.Count; i++)
+                {
+                    Enemy c = clones[i];
+                    if (c == null || !c.IsAlive) continue;
+                    float now = c.ShootTimerRemaining;
+                    // 远程出手会把间隔重置为约 1.5~2.1 秒；被掩体 / 距离挡住只重试 0.25 秒，不算出手
+                    if (now > 0.8f && lastShootTimer[i] < 0.5f) cloneShot = true;
+                    lastShootTimer[i] = now;
+                }
+                yield return null;
+            }
+
+            Assert.IsTrue(bossAttacked, "分身阶段本体应继续施放远程招式（或进入近战前摇），不能站桩");
+            Assert.IsTrue(cloneShot, "分身除近战外也应发射弹丸远程攻击");
         }
 
         // ==================================================================
@@ -4309,15 +4398,23 @@ namespace EmberCorridor.Tests
             ZoneSpec zone = def.zones[0];
             Assert.Greater(zone.TotalCount, 10, "战区名册应有 10 只以上敌人");
 
-            // 走到第一个战区触发点：立刻整波刷出第一波（高峰）
+            // 走到第一个战区触发点：进入高峰第一波（v5.0：整波排队后错开出场，不再同一帧全部刷出）
             MovePlayerAway(zone.triggerX + 0.2f);
             yield return null;
             Assert.IsTrue(_gm.Level.EncounterActive, "进入战区应触发遭遇战");
             Assert.AreEqual(zone.lockX, _gm.Level.EncounterLockX, 0.01f);
             int firstBurst = _gm.Level.LastBurstSize;
-            Assert.GreaterOrEqual(firstBurst, LevelManager.PeakBurstMin, "进场第一波处于高峰，一次刷出 4 只以上");
-            Assert.AreEqual(firstBurst, Enemy.All.Count, "一整波敌人应同一帧全部刷出");
-            Assert.AreEqual(firstBurst, _gm.Level.SpawnedTotal);
+            Assert.GreaterOrEqual(firstBurst, LevelManager.PeakBurstMin, "进场第一波处于高峰，一波 4 只以上");
+            Assert.LessOrEqual(Enemy.All.Count, 1, "进入战区瞬间最多出现 1 只，其余敌人应错开出场");
+            Assert.AreEqual(firstBurst, Enemy.All.Count + _gm.Level.PendingSpawnQueueCount, "整波数量 = 已出场 + 错开队列");
+            float burstDeadline = Time.time + 3f;
+            while (_gm.Level.PendingSpawnQueueCount > 0 && Time.time < burstDeadline)
+            {
+                p.Health.Heal(100f);
+                yield return null;
+            }
+            Assert.AreEqual(firstBurst, _gm.Level.SpawnedTotal, "延迟结束后第一波全部出场");
+            Assert.AreEqual(firstBurst, Enemy.All.Count, "第一波应逐只出场完毕（不是同一帧全部刷出）");
 
             // 不再在屏幕中间设空气墙：玩家可以一直走到镜头最右缘（屏幕边缘），但不能越过战区右边界
             MovePlayerAway(zone.lockX + 4f);
@@ -4406,7 +4503,14 @@ namespace EmberCorridor.Tests
             MovePlayerAway(zone.triggerX + 0.2f);
             yield return null;
             Assert.IsTrue(_gm.Level.EncounterActive, "应进入第一个战区");
-            Assert.Greater(Enemy.All.Count, 0, "进场应刷出第一波");
+            // v5.0：整波错开出场，等第一只出现在场上
+            float firstSpawnWait = Time.time + 1.5f;
+            while (Enemy.All.Count == 0 && Time.time < firstSpawnWait)
+            {
+                p.Health.Heal(100f);
+                yield return null;
+            }
+            Assert.Greater(Enemy.All.Count, 0, "进场应刷出第一波（至少第一只出场）");
 
             // 清掉除第一只以外的全部敌人，把剩下的那只丢到屏幕下方（模拟掉进地面缺口）
             Enemy survivor = Enemy.All[0];
@@ -4661,7 +4765,7 @@ namespace EmberCorridor.Tests
         }
 
         // ==================================================================
-        // 76. 出怪节奏：高峰 / 低谷交替，每次一整波同一帧全部刷出；高峰波大且间隔短、低谷波小且间隔长
+        // 76. 出怪节奏：高峰 / 低谷交替；v5.0：整波排队后逐只错开出场（不再同一帧全部刷出），高峰波大且间隔短、低谷波小且间隔长
         // ==================================================================
         [UnityTest]
         public IEnumerator SpawnCadence_PeakAndValley_BurstsSpawnWholeAtOnce()
@@ -4685,12 +4789,25 @@ namespace EmberCorridor.Tests
             Assert.IsTrue(_gm.Level.IsSpawnPeak, "此时应处于高峰");
             Assert.GreaterOrEqual(peakBurst, LevelManager.PeakBurstMin, "高峰每波至少 4 只");
             Assert.LessOrEqual(peakBurst, LevelManager.PeakBurstMax, "高峰每波最多 6 只");
-            Assert.AreEqual(peakBurst, Enemy.All.Count, "高峰整波应在同一帧全部刷出");
+            // v5.0：整波先排队、再逐只错开出场（不再同一帧全部刷出）
+            Assert.AreEqual(0, Enemy.All.Count, "刚排队时场上不应瞬间出现整波");
+            Assert.AreEqual(peakBurst, _gm.Level.PendingSpawnQueueCount, "整波敌人进入错开队列");
+            float peakInterval = (float)timerField.GetValue(_gm.Level);
+            Assert.LessOrEqual(peakInterval, LevelManager.PeakBurstIntervalMax * 1.3f, "高峰间隔应较短");
+            SetPrivateField(_gm.Level, "_spawnTimer", 99f);   // 冻结下一波，便于观察本波逐只出场
+            int peakMinSeen = peakBurst;
+            float peakWait = Time.time + 3f;
+            while (_gm.Level.PendingSpawnQueueCount > 0 && Time.time < peakWait)
+            {
+                peakMinSeen = Mathf.Min(peakMinSeen, Enemy.All.Count);
+                yield return null;
+            }
+            Assert.Less(peakMinSeen, peakBurst, "高峰整波应逐只错开出场（出现过少于整波数量的中间状态）");
+            Assert.AreEqual(peakBurst, Enemy.All.Count, "错开延迟结束后高峰整波全部出场");
             for (int i = 0; i < Enemy.All.Count; i++)
                 Assert.IsFalse(Enemy.All[i].IsFlyer, "第一章（1-4）不应出现飞行怪");
-            float peakInterval = (float)timerField.GetValue(_gm.Level);
 
-            // ---- 低谷：一波 1~2 只同一帧全部刷出，下一波间隔比较长 ----
+            // ---- 低谷：一波 1~2 只，同样排队错开出场，下一波间隔比较长 ----
             Enemy.DestroyAll();
             yield return null;
             SetPrivateField(_gm.Level, "_spawnTimer", 0f);
@@ -4700,13 +4817,23 @@ namespace EmberCorridor.Tests
             Assert.IsFalse(_gm.Level.IsSpawnPeak, "此时应处于低谷");
             Assert.GreaterOrEqual(valleyBurst, LevelManager.ValleyBurstMin, "低谷每波至少 1 只");
             Assert.LessOrEqual(valleyBurst, LevelManager.ValleyBurstMax, "低谷每波最多 2 只");
-            Assert.AreEqual(valleyBurst, Enemy.All.Count, "低谷整波应在同一帧全部刷出");
+            Assert.AreEqual(0, Enemy.All.Count, "低谷刚排队时场上不应瞬间出现整波");
+            Assert.AreEqual(valleyBurst, _gm.Level.PendingSpawnQueueCount, "低谷整波敌人进入错开队列");
             float valleyInterval = (float)timerField.GetValue(_gm.Level);
+            Assert.GreaterOrEqual(valleyInterval, LevelManager.ValleyBurstIntervalMin * 0.7f, "低谷间隔应较长");
+            SetPrivateField(_gm.Level, "_spawnTimer", 99f);
+            int valleyMinSeen = valleyBurst;
+            float valleyWait = Time.time + 3f;
+            while (_gm.Level.PendingSpawnQueueCount > 0 && Time.time < valleyWait)
+            {
+                valleyMinSeen = Mathf.Min(valleyMinSeen, Enemy.All.Count);
+                yield return null;
+            }
+            Assert.Less(valleyMinSeen, valleyBurst, "低谷整波同样逐只出场（出现少于整波数量的中间状态）");
+            Assert.AreEqual(valleyBurst, Enemy.All.Count, "错开延迟结束后低谷整波全部出场");
 
             Assert.Greater(peakBurst, valleyBurst, "高峰一波应比低谷一波出怪更多");
             Assert.Less(peakInterval, valleyInterval, "高峰波间隔应明显短于低谷波间隔（短 " + peakInterval.ToString("0.0") + "s / 长 " + valleyInterval.ToString("0.0") + "s）");
-            Assert.GreaterOrEqual(valleyInterval, LevelManager.ValleyBurstIntervalMin * 0.7f, "低谷间隔应较长");
-            Assert.LessOrEqual(peakInterval, LevelManager.PeakBurstIntervalMax * 1.3f, "高峰间隔应较短");
         }
 
         // ==================================================================
@@ -5151,8 +5278,13 @@ namespace EmberCorridor.Tests
             MovePlayerAway(zone.triggerX + 0.2f);
             yield return null;
             Assert.IsTrue(_gm.Level.EncounterActive, "困难模式同样进入遭遇战");
-            Assert.Greater(Enemy.All.Count, 0, "困难模式进场整波刷出");
-            Assert.AreEqual(Enemy.All.Count, _gm.Level.LastBurstSize);
+            // v5.0：整波排队后错开出场；等队列清空后核对整波数量
+            int hardBurst = _gm.Level.LastBurstSize;
+            Assert.GreaterOrEqual(hardBurst, LevelManager.PeakBurstMin + 1, "困难模式每波数量 +1");
+            Assert.AreEqual(hardBurst, Enemy.All.Count + _gm.Level.PendingSpawnQueueCount, "困难模式整波 = 已出场 + 队列");
+            float hardWait = Time.time + 3f;
+            while (_gm.Level.PendingSpawnQueueCount > 0 && Time.time < hardWait) yield return null;
+            Assert.AreEqual(hardBurst, Enemy.All.Count, "错开延迟后困难模式整波全部出场");
 
             // 敌人血量 ×1.5（1-1 无章节倍率：冲锋兵 50 × 1.5 = 75）
             Enemy rusher = Enemy.Spawn(EnemyKind.Rusher, new Vector2(20f, 0f));
@@ -5942,6 +6074,15 @@ namespace EmberCorridor.Tests
                 maxAlive = Mathf.Max(maxAlive, Enemy.All.Count);
                 for (int i = 0; i < Enemy.All.Count; i++) if (Enemy.All[i] != null) seenKinds.Add(Enemy.All[i].Kind);
             }
+            // v5.0：保底飞行单位排队错开出场——等队列出场后再收集一次种类
+            float escortWait = Time.time + 3f;
+            while (level.PendingSpawnQueueCount > 0 && Time.time < escortWait)
+            {
+                p.Health.Heal(100000f);
+                yield return null;
+                for (int i = 0; i < Enemy.All.Count; i++) if (Enemy.All[i] != null) seenKinds.Add(Enemy.All[i].Kind);
+            }
+            for (int i = 0; i < Enemy.All.Count; i++) if (Enemy.All[i] != null) seenKinds.Add(Enemy.All[i].Kind);
             Assert.IsTrue(seenKinds.Contains(EnemyKind.Flyer), "生存模式应出现飞行远程兵（飞行怪）");
             Assert.IsTrue(seenKinds.Contains(EnemyKind.Bomber), "生存模式应出现飞行自爆兵");
             Assert.AreEqual(LevelManager.SurvivalHpMultiplier(30), level.RuntimeEnemyHpMul, 0.0001f, "第 30 波运行时血量倍率 = 软上限公式");
@@ -6752,7 +6893,7 @@ namespace EmberCorridor.Tests
             Assert.IsTrue(wall == null || wall.Broken, "矮墙应在第 2 次近战命中后被拆除");
             int remainingWalls = 0;
             foreach (LowWall lw in LowWall.All) if (lw != null) remainingWalls++;
-            Assert.AreEqual(2, remainingWalls, "1-2 共 3 面矮墙，拆掉 1 面后应剩 2 面（被拆的墙从场景列表移除）");
+            Assert.AreEqual(0, remainingWalls, "v5.0：1-2 仅 1 面矮墙（每种地形 1 个），拆掉后场景里应剩 0 面");
         }
 
         // ==================================================================
@@ -6801,75 +6942,141 @@ namespace EmberCorridor.Tests
         }
 
         // ==================================================================
-        // 106. v4.8 战区地形数据：除 1-1 外每个推进关的每个战区都固定有
-        //      1 矮墙掩体 + 1 薄平台 + 1 可破坏高台 + 1 可击落吊石 + 1 道地面缺口；1-1 带教学提示
+        // 106. v5.0 章节环境主题与地形：每章 6 种主题地形在每关各 1 个（无重复小地形单位），
+        //      三个战区地形组合两两不同；主题名 / 配色 / 1-1 教学 / 防守 / 首领 / 挑战场地规则
         // ==================================================================
         [Test]
-        public void Terrain_ZoneLayout_AllAdvanceLevels_PerZoneTacticalKit()
+        public void Terrain_ChapterTheme_NoDuplicateUnits_AndThemeRestriction()
         {
-            int checkedLevels = 0;
-            for (int i = 0; i < LevelDatabase.Levels.Length; i++)
-            {
-                LevelDef def = LevelDatabase.Levels[i];
-                if (def.type != LevelType.Advance || def.dropRocks.Count == 0) continue;   // 1-1 保留原始布局
-                checkedLevels++;
-                Assert.AreEqual(3, def.zones.Count, def.Code);
-                Assert.AreEqual(3, def.dropRocks.Count, def.Code + " 每个战区 1 个吊石");
-                foreach (ZoneSpec zone in def.zones)
-                {
-                    int cover = 0, high = 0, thin = 0, rock = 0;
-                    foreach (PlatformSpec pl in def.platforms)
-                    {
-                        float left = pl.x - pl.width * 0.5f, right = pl.x + pl.width * 0.5f;
-                        if (right <= zone.triggerX || left >= zone.lockX) continue;
-                        if (pl.lowWall) cover++;
-                        else if (pl.breakable) high++;
-                        else if (pl.oneWay) thin++;
-                    }
-                    foreach (DropRockSpec r in def.dropRocks) if (r.x > zone.triggerX && r.x < zone.lockX) rock++;
-                    Assert.AreEqual(1, cover, def.Code + " 每个战区 1 个矮墙掩体");
-                    Assert.AreEqual(1, high, def.Code + " 每个战区 1 个可破坏高台");
-                    Assert.AreEqual(1, thin, def.Code + " 每个战区 1 块薄平台");
-                    Assert.AreEqual(1, rock, def.Code + " 每个战区 1 个可击落吊石");
-
-                    bool gap = false;
-                    for (float x = zone.triggerX + 0.5f; x < zone.lockX - 0.5f && !gap; x += 0.25f)
-                    {
-                        bool covered = false;
-                        foreach (PlatformSpec pl in def.platforms)
-                        {
-                            if (pl.oneWay || pl.breakable || pl.lowWall) continue;
-                            if (x >= pl.x - pl.width * 0.5f && x <= pl.x + pl.width * 0.5f) { covered = true; break; }
-                        }
-                        if (!covered) gap = true;
-                    }
-                    Assert.IsTrue(gap, def.Code + " 每个战区应有一道地面缺口（危险区）");
-                }
-            }
-            Assert.GreaterOrEqual(checkedLevels, 14, "除 1-1 外的推进关都应采用战区战术地形");
-
-            // 1-1：保留原始布局 + 教学提示
-            LevelDef l1 = LevelDatabase.Levels[0];
-            Assert.IsFalse(string.IsNullOrEmpty(l1.introHint), "1-1 应有开场教学提示");
-            int high11 = 0;
-            foreach (PlatformSpec pl in l1.platforms) if (pl.breakable) high11++;
-            Assert.AreEqual(3, high11, "1-1 保留 3 块可破坏高台");
-
-            // 防守关 / 挑战竞技场有矮墙 + 吊石；首领关有吊石
+            // 三章背景环境主题（中世纪法术题材，无现代元素）互不相同
+            string[] expectNames = { "暮霭枯林", "熔炉地窟", "裂界王庭" };
             for (int ch = 0; ch < LevelDatabase.ChapterCount; ch++)
             {
-                LevelDef d4 = LevelDatabase.Levels[LevelDatabase.IndexOf(ch, 3)];
-                bool hasLow = false;
-                foreach (PlatformSpec pl in d4.platforms) if (pl.lowWall) hasLow = true;
-                Assert.IsTrue(hasLow, d4.Code + " 防守关应有矮墙掩体");
-                Assert.GreaterOrEqual(d4.dropRocks.Count, 1, d4.Code + " 防守关应有吊石");
-                LevelDef d7 = LevelDatabase.Levels[LevelDatabase.IndexOf(ch, 6)];
-                Assert.GreaterOrEqual(d7.dropRocks.Count, 1, d7.Code + " 首领关应有吊石");
+                ChapterEnv env = LevelDatabase.ChapterEnvs[ch];
+                Assert.AreEqual(expectNames[ch], env.name, "第 " + (ch + 1) + " 章环境主题名");
+                Assert.AreEqual(6, env.terrainNames.Length, "每章 6 种主题地形称呼（薄平台 / 高台 / 矮墙 / 吊石 / 危险区 / 上升气流）");
+                foreach (string tn in env.terrainNames) Assert.IsFalse(string.IsNullOrEmpty(tn), "主题地形称呼不能为空");
+                Assert.AreNotEqual(LevelDatabase.ChapterEnvs[(ch + 1) % 3].name, env.name, "三章环境名互不相同");
             }
+            // 同一种地形在不同章节称呼 / 配色不同（不同背景不同表现形式）
+            Assert.AreNotEqual(LevelDatabase.ChapterEnvs[0].TerrainName(TerrainKind.Hazard), LevelDatabase.ChapterEnvs[1].TerrainName(TerrainKind.Hazard), "危险区：荆棘丛 / 熔岩池");
+            Assert.AreNotEqual(LevelDatabase.ChapterEnvs[1].TerrainName(TerrainKind.Updraft), LevelDatabase.ChapterEnvs[2].TerrainName(TerrainKind.Updraft), "上升气流：地热热风井 / 虚空升流");
+            Assert.AreNotEqual(LevelDatabase.ChapterEnvs[0].thinColor, LevelDatabase.ChapterEnvs[2].thinColor, "同种地形在不同章节配色不同");
+
+            for (int ch = 0; ch < LevelDatabase.ChapterCount; ch++)
+            {
+                for (int st = 0; st < LevelDatabase.StagesPerChapter; st++)
+                {
+                    LevelDef def = LevelDatabase.Levels[LevelDatabase.IndexOf(ch, st)];
+                    Assert.AreEqual(ch, def.envIndex, def.Code + " 环境主题下标");
+
+                    if (st == 3)
+                    {
+                        // 防守关：6 种主题地形各 1 个（不再重复薄平台）
+                        AssertThemeKit(def, 1);
+                        continue;
+                    }
+                    if (st == 6)
+                    {
+                        // 首领关：不放开可破坏高台 / 矮墙 / 危险区（避免被打碎、挡首领走位或额外掉血）；薄平台 + 吊石 + 上升气流各 1
+                        foreach (PlatformSpec pl in def.platforms)
+                        {
+                            Assert.IsFalse(pl.breakable, def.Code + " 首领关平台不可破坏");
+                            Assert.IsFalse(pl.lowWall, def.Code + " 首领关不放矮墙");
+                        }
+                        Assert.AreEqual(0, def.hazards.Count, def.Code + " 首领关不放危险区");
+                        Assert.AreEqual(1, CountThin(def), def.Code + " 首领关 1 块薄平台（不重复）");
+                        Assert.AreEqual(0, CountHigh(def), def.Code + " 首领关 0 块可破坏高台");
+                        Assert.AreEqual(1, def.dropRocks.Count, def.Code + " 首领关 1 个吊石");
+                        Assert.AreEqual(1, def.updrafts.Count, def.Code + " 首领关 1 个上升气流");
+                        continue;
+                    }
+
+                    // 推进关（含 1-1）：6 种主题地形各恰好 1 个——整关没有任何重复的小地形单位
+                    AssertThemeKit(def, 1);
+                    Assert.AreEqual(3, def.zones.Count, def.Code + " 3 个遭遇战区");
+
+                    // 三个战区各分到 2 种不同地形，且组合两两不同（每个部分地形不重复）
+                    List<string> sigs = new List<string>();
+                    for (int z = 0; z < def.zones.Count; z++)
+                    {
+                        ZoneSpec zone = def.zones[z];
+                        List<TerrainKind> kinds = new List<TerrainKind>();
+                        foreach (PlatformSpec pl in def.platforms)
+                        {
+                            if (pl.x < zone.triggerX || pl.x > zone.lockX) continue;
+                            if (pl.breakable) kinds.Add(TerrainKind.High);
+                            else if (pl.lowWall) kinds.Add(TerrainKind.Wall);
+                            else if (pl.oneWay) kinds.Add(TerrainKind.Thin);
+                        }
+                        foreach (DropRockSpec r in def.dropRocks) if (r.x >= zone.triggerX && r.x <= zone.lockX) kinds.Add(TerrainKind.Rock);
+                        foreach (HazardSpec h in def.hazards) if (h.x >= zone.triggerX && h.x <= zone.lockX) kinds.Add(TerrainKind.Hazard);
+                        foreach (UpdraftSpec u in def.updrafts) if (u.x >= zone.triggerX && u.x <= zone.lockX) kinds.Add(TerrainKind.Updraft);
+                        Assert.AreEqual(2, kinds.Count, def.Code + " 第 " + (z + 1) + " 战区应有 2 种主题地形（实际 " + kinds.Count + "）");
+                        Assert.AreEqual(2, new HashSet<TerrainKind>(kinds).Count, def.Code + " 战区内地形种类不重复");
+                        kinds.Sort();
+                        sigs.Add(string.Join(",", kinds));
+                    }
+                    Assert.AreEqual(3, new HashSet<string>(sigs).Count, def.Code + " 三个战区的地形组合应两两不同");
+                }
+            }
+
+            // 1-1：开场教学提示 + 本章专属危险区 / 上升气流（各 1 个），保留核心教学缺口 22–25.5 / 46–49.5
+            LevelDef l1 = LevelDatabase.Levels[0];
+            Assert.IsFalse(string.IsNullOrEmpty(l1.introHint), "1-1 应有开场教学提示");
+            Assert.AreEqual(1, l1.hazards.Count, "1-1 有 1 处荆棘丛（危险区）");
+            Assert.AreEqual(1, l1.updrafts.Count, "1-1 有 1 股林间风涡（上升气流）");
+            bool hasGroundA = false, hasGroundB = false;
+            foreach (PlatformSpec pl in l1.platforms)
+            {
+                if (pl.oneWay || pl.breakable || pl.lowWall) continue;
+                float left = pl.x - pl.width * 0.5f, right = pl.x + pl.width * 0.5f;
+                if (Mathf.Abs(left + LevelDatabase.EdgePad) < 0.01f && Mathf.Abs(right - 22f) < 0.01f) hasGroundA = true;
+                if (Mathf.Abs(left - 25.5f) < 0.01f && Mathf.Abs(right - 46f) < 0.01f) hasGroundB = true;
+            }
+            Assert.IsTrue(hasGroundA && hasGroundB, "1-1 地面分段保持教学缺口 [22,25.5] / [25.5,46]");
+
+            // 挑战竞技场：无章节主题，每种地形最多 1 个，不放章节专属的危险区 / 上升气流
             LevelDef arena = LevelDatabase.CreateChallengeArena("测试竞技场", 60f, 14);
-            bool arenaLow = false;
-            foreach (PlatformSpec pl in arena.platforms) if (pl.lowWall) arenaLow = true;
-            Assert.IsTrue(arenaLow && arena.dropRocks.Count >= 1, "挑战竞技场应有矮墙与吊石");
+            Assert.AreEqual(-1, arena.envIndex, "挑战模式无章节环境主题");
+            Assert.AreEqual(0, arena.hazards.Count + arena.updrafts.Count, "挑战竞技场不放章节专属地形");
+            Assert.AreEqual(1, CountThin(arena), "挑战竞技场薄平台不重复");
+            Assert.AreEqual(1, arena.dropRocks.Count, "挑战竞技场 1 个吊石");
+            Assert.AreEqual(1, CountHigh(arena), "挑战竞技场 1 块可破坏高台");
+            int arenaLow = 0;
+            foreach (PlatformSpec pl in arena.platforms) if (pl.lowWall) arenaLow++;
+            Assert.AreEqual(1, arenaLow, "挑战竞技场 1 面矮墙");
+        }
+
+        private static int CountThin(LevelDef def)
+        {
+            int n = 0;
+            foreach (PlatformSpec pl in def.platforms) if (pl.oneWay && !pl.breakable) n++;
+            return n;
+        }
+
+        private static int CountHigh(LevelDef def)
+        {
+            int n = 0;
+            foreach (PlatformSpec pl in def.platforms) if (pl.breakable) n++;
+            return n;
+        }
+
+        private static void AssertThemeKit(LevelDef def, int expectEach)
+        {
+            int thin = 0, high = 0, wall = 0;
+            foreach (PlatformSpec pl in def.platforms)
+            {
+                if (pl.breakable) high++;
+                else if (pl.lowWall) wall++;
+                else if (pl.oneWay) thin++;
+            }
+            Assert.AreEqual(expectEach, thin, def.Code + " 薄平台数量（不重复）");
+            Assert.AreEqual(expectEach, high, def.Code + " 可破坏高台数量（不重复）");
+            Assert.AreEqual(expectEach, wall, def.Code + " 矮墙数量（不重复）");
+            Assert.AreEqual(expectEach, def.dropRocks.Count, def.Code + " 吊石数量（不重复）");
+            Assert.AreEqual(expectEach, def.hazards.Count, def.Code + " 地面危险区数量（不重复）");
+            Assert.AreEqual(expectEach, def.updrafts.Count, def.Code + " 上升气流数量（不重复）");
         }
 
         // ==================================================================
@@ -6933,5 +7140,140 @@ namespace EmberCorridor.Tests
             Assert.Greater(finalPos.x, wx + halfW + 0.2f, "玩家应到达矮墙右侧");
             Assert.Greater(finalPos.y, 0.2f, "玩家越过矮墙后应站在地面 / 平台上，没有掉出地图");
         }
+
+        // ==================================================================
+        // 108. v5.0 上升气流：进入气流柱被持续托起，到顶后不再托起；离开后正常下落
+        // ==================================================================
+        [UnityTest]
+        public IEnumerator Terrain_Updraft_LiftsPlayer_ToTop_ThenStops()
+        {
+            yield return Boot();
+            _gm.StartLevel(0);
+            yield return null;
+            _gm.Level.CancelPendingSpawns();
+            Enemy.DestroyAll();
+            yield return null;
+            LevelDef def = _gm.Level.Def;
+            Assert.AreEqual(1, def.updrafts.Count, "1-1 应有 1 股上升气流");
+            UpdraftSpec spec = def.updrafts[0];
+            Assert.AreEqual(1, Updraft.All.Count, "场景应生成 1 个上升气流区域");
+            Assert.IsNotNull(Updraft.All[0]);
+            PlayerController p = PlayerController.Instance;
+            Rigidbody2D prb = p.GetComponent<Rigidbody2D>();
+            p.Health.Init(100f);
+            p.transform.position = new Vector3(spec.x, PlayerController.Height * 0.5f + 0.03f, 0f);
+            prb.SetVelocity(Vector2.zero);
+            yield return new WaitForSeconds(0.2f);
+
+            float top = spec.height;
+            float maxFeet = 0f;
+            float t0 = Time.time;
+            while (Time.time - t0 < 1.4f)
+            {
+                p.Health.Heal(100f);
+                maxFeet = Mathf.Max(maxFeet, p.transform.position.y - PlayerController.Height * 0.5f);
+                yield return null;
+            }
+            Assert.Greater(maxFeet, 3.2f, "站在气流柱内应被持续托起（实际最高脚底 y=" + maxFeet.ToString("0.00") + "）");
+            Assert.LessOrEqual(maxFeet, top + 1.4f, "到达气流柱顶面后不再继续上升（应悬停在柱顶附近而不是无限飞高）");
+
+            // 离开气流：正常落回地面
+            p.transform.position = new Vector3(spec.x - 8f, PlayerController.Height * 0.5f + 0.03f, 0f);
+            prb.SetVelocity(Vector2.zero);
+            yield return new WaitForSeconds(0.15f);
+            Assert.Less(p.transform.position.y, 1.2f, "离开气流后不会被继续托起，正常落地");
+        }
+
+        // ==================================================================
+        // 109. v5.0 地面危险区：玩家站在里面持续掉血、离开后停止；敌人（被冰冻留在危险区）持续掉血可地形杀
+        // ==================================================================
+        [UnityTest]
+        public IEnumerator Terrain_HazardZone_DamagesPlayerAndKillsEnemy()
+        {
+            yield return Boot();
+            _gm.StartLevel(0);
+            yield return null;
+            _gm.Level.CancelPendingSpawns();
+            Enemy.DestroyAll();
+            yield return null;
+            LevelDef def = _gm.Level.Def;
+            Assert.AreEqual(1, def.hazards.Count, "1-1 应有 1 处荆棘丛（危险区）");
+            HazardSpec spec = def.hazards[0];
+            Assert.AreEqual(1, HazardZone.All.Count, "场景应生成 1 个危险区");
+            PlayerController p = PlayerController.Instance;
+            Rigidbody2D prb = p.GetComponent<Rigidbody2D>();
+            p.Health.Init(100f);
+            p.transform.position = new Vector3(spec.x, PlayerController.Height * 0.5f + 0.03f, 0f);
+            prb.SetVelocity(Vector2.zero);
+            yield return new WaitForSeconds(1.15f);
+            float hpInside = p.Health.currentHp;
+            Assert.Less(hpInside, 95f, "站在危险区里应持续掉血（实际剩余 " + hpInside.ToString("0.0") + "）");
+            Assert.Greater(hpInside, 55f, "危险区伤害是持续扣血而不是瞬秒（实际剩余 " + hpInside.ToString("0.0") + "）");
+
+            // 离开危险区（到左侧安全地面 x=42，避开 46–49.5 缺口）后不再掉血
+            p.transform.position = new Vector3(spec.x - 12f, PlayerController.Height * 0.5f + 0.03f, 0f);
+            prb.SetVelocity(Vector2.zero);
+            yield return new WaitForSeconds(0.2f);
+            float hpLeft = p.Health.currentHp;
+            yield return new WaitForSeconds(0.8f);
+            Assert.AreEqual(hpLeft, p.Health.currentHp, 0.05f, "离开危险区后不再掉血");
+
+            // 敌人站在危险区里持续掉血 → 被地形杀（冰冻定住避免它自己走出危险区）
+            Enemy victim = Enemy.Spawn(EnemyKind.Rusher, new Vector2(spec.x, 0f));
+            yield return null;
+            victim.ApplyFreeze(5f);
+            float hp0 = victim.Health.currentHp;
+            yield return new WaitForSeconds(0.65f);
+            Assert.Less(victim.Health.currentHp, hp0 - 5f, "敌人进入危险区应持续掉血");
+            float deadline = Time.time + 3f;
+            while (victim != null && victim.IsAlive && Time.time < deadline) yield return null;
+            Assert.IsTrue(victim == null || !victim.IsAlive, "敌人留在危险区里应被慢慢烧死（可作地形杀）");
+        }
+
+        // ==================================================================
+        // 110. v5.0 出怪：整波错开出场（不再同一帧全出）、入场方式分散（右侧地面 / 平台顶 / 破土钻出），
+        //      战场内部也会出现敌人，不再全部从右侧地面挤进来
+        // ==================================================================
+        [UnityTest]
+        public IEnumerator Spawns_Staggered_And_VariedEntries_NotAllClumpedAtRightEdge()
+        {
+            yield return Boot();
+            _gm.StartLevel(0);
+            yield return null;
+            PlayerController p = PlayerController.Instance;
+            ZoneSpec zone = LevelDatabase.Levels[0].zones[0];
+            MovePlayerAway(zone.triggerX + 0.2f);
+            yield return null;
+            Assert.IsTrue(_gm.Level.EncounterActive, "应进入第一个战区");
+            int burst = _gm.Level.LastBurstSize;
+            Assert.GreaterOrEqual(burst, LevelManager.PeakBurstMin, "进场第一波 4 只以上");
+            Assert.LessOrEqual(Enemy.All.Count, 1, "整波不再同一帧全部刷出");
+            Assert.AreEqual(burst, Enemy.All.Count + _gm.Level.PendingSpawnQueueCount, "整波 = 已出场 + 队列");
+
+            HashSet<Enemy> seen = new HashSet<Enemy>();
+            HashSet<SpawnEntry> entries = new HashSet<SpawnEntry>();
+            List<Vector2> spawnPoints = new List<Vector2>();
+            float deadline = Time.time + 4f;
+            while (seen.Count < burst && Time.time < deadline)
+            {
+                p.Health.Heal(100f);
+                for (int i = 0; i < Enemy.All.Count; i++)
+                {
+                    Enemy e = Enemy.All[i];
+                    if (e == null || !seen.Add(e)) continue;
+                    entries.Add(e.Entry);
+                    spawnPoints.Add(e.transform.position);
+                }
+                yield return null;
+            }
+            Assert.AreEqual(burst, seen.Count, "第一波所有敌人最终都应出场");
+            Assert.IsTrue(entries.Contains(SpawnEntry.Edge), "应有从右侧地面走入的敌人");
+            Assert.IsTrue(entries.Count >= 2, "应至少有 2 种入场方式（右侧地面 / 平台顶 / 破土钻出），实际 " + entries.Count + " 种");
+            bool hasInterior = false;
+            for (int i = 0; i < spawnPoints.Count; i++)
+                if (spawnPoints[i].x < _gm.Level.EncounterLockX - 3f) { hasInterior = true; break; }
+            Assert.IsTrue(hasInterior, "应有敌人在战区内部（平台顶 / 破土点）出现，而不是全部从右侧挤进来");
+        }
+
     }
 }

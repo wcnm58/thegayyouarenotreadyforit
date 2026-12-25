@@ -282,7 +282,7 @@ namespace EmberCorridor
                 "蓄力冲击波    站定蓄力 1.35 秒并显示 13.5×3.8 格红色预警带，蓄满释放横向冲击波；起跳、冲刺穿过或绕后可躲开",
                 "追踪激光    准星跟随玩家 " + N(Enemy.BossAimTrackTime) + " 秒，随后停下并闪烁 " + N(Enemy.BossAimLockTime) + " 秒，向锁定位置发射贯穿整条路径的法术激光（伤害 " + N(Enemy.BossAimLaserDamage) + "）；锁定后侧移离开光路或冲刺无敌均可躲开",
                 "召唤爪牙    站定 0.55 秒在身侧召唤冲锋兵 / 射手，每次 " + Enemy.BossSummonCount + " 只（第二章起 " + Enemy.BossSummonCountLater + " 只），同屏上限 " + Enemy.BossMinionCap + " 只（满了改为冲撞）",
-                "召唤分身    召唤 2–3 个分身（血量 = 单条血条 " + N(Enemy.BossCloneHpRatio * 100f) + "%），本体进入不可选中状态；击杀全部分身后本体现身"
+                "召唤分身    召唤 2–3 个分身（血量 = 单条血条 " + N(Enemy.BossCloneHpRatio * 100f) + "%，会远程射击），本体进入不可选中状态但仍会继续追踪激光 / 蓄力冲击波 / 近战；击杀全部分身后本体现身"
             };
 
             string[] statsFor(int ch)
