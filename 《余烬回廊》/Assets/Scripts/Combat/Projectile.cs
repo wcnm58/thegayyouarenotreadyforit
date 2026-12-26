@@ -80,8 +80,8 @@ namespace EmberCorridor
         public const float FireworkSecondaryRadiusMul = 0.6f;
         /// <summary>v5.3 穿透削减：烟花炮每穿透（路径直接命中）1 个敌人，后续穿透伤害 ×0.9（−10%）；爆炸伤害不受影响。</summary>
         public const float FireworkPierceDecay = 0.10f;
-        /// <summary>v5.3 穿透削减下限：路径穿透伤害最低保留初始伤害（22）的 50%。</summary>
-        public const float FireworkPierceMinMul = 0.50f;
+        /// <summary>v5.5 穿透削减下限：路径穿透伤害最低保留初始伤害（22）的 30%（原 50%）。</summary>
+        public const float FireworkPierceMinMul = 0.30f;
         private bool _fireworkBurn;              // 满级被动：灼烧命中的敌人（每秒 5% 最大生命，3 秒）
         private float _fireworkPathRadiusMul = 1f;   // 攻击 4 件（烟花炮）：路径爆炸范围倍率
         private bool _fireworkSecondary;         // 攻击 6 件（烟花炮）：「连环爆」终点爆炸后的二次爆炸
@@ -365,7 +365,7 @@ namespace EmberCorridor
 
         /// <summary>
         /// v5.3 烟花炮穿透削减倍率（只作用于穿透 / 路径伤害，爆炸伤害不变）：已经穿透 pierced 个敌人后的后续穿透伤害倍率。
-        /// 每次穿透 ×（1 − 10%），最低保留初始伤害的 50%：1 / 0.9 / 0.81 / 0.729 / … → ≥ 0.5。
+        /// 每次穿透 ×（1 − 10%），最低保留初始伤害的 30%（v5.5）：1 / 0.9 / 0.81 / … → ≥ 0.3。
         /// </summary>
         public static float FireworkPenetrationMul(int pierced)
         {
@@ -377,7 +377,7 @@ namespace EmberCorridor
         // 弹道遍历：每次命中后的下一次遍历，若剩余弹道路径上已无（未命中）敌人，立刻原地爆炸；
         // 否则继续沿直线飞行，直到再次命中或飞完整个射程。
         // 伤害：路径命中的范围伤害与终点 / 提前爆炸伤害均为基础伤害的 50%；
-        // v5.3 起只有「穿透 / 路径伤害」每穿透 1 个敌人 ×0.9（最低 50% 初始伤害）；终点 / 提前爆炸与连环爆伤害保持不变。
+        // v5.3 起只有「穿透 / 路径伤害」每穿透 1 个敌人 ×0.9（v5.5 最低 30% 初始伤害）；终点 / 提前爆炸与连环爆伤害保持不变。
         // ------------------------------------------------------------------
         private void UpdateFirework(float dt)
         {
@@ -422,7 +422,7 @@ namespace EmberCorridor
             {
                 Enemy e = _fwFrameHits[i];
                 if (e == null || !e.IsAlive || _fwHit.Contains(e)) continue;
-                // v5.3：先按「此前已穿透的敌人数」取本次穿透伤害倍率（第 1 个敌人 100%，第 2 个 90%，…，最低 50%），再计入本次穿透
+                // v5.3：先按「此前已穿透的敌人数」取本次穿透伤害倍率（第 1 个敌人 100%，第 2 个 90%，…，v5.5 最低 30%），再计入本次穿透
                 float penMul = FireworkPenetrationMul(_fwHitCount);
                 _fwHitCount++;
                 stopPos = e.Center;   // 命中后停在该敌人的位置；下一帧从弹体位置继续遍历剩余弹道

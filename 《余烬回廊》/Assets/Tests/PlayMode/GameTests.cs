@@ -1795,28 +1795,28 @@ namespace EmberCorridor.Tests
         }
 
         // ==================================================================
-        // 23. 出怪方向：波次敌人只从场地（屏幕）右侧进入，左侧不出怪
+        // 23. 出怪方向：v5.5 章节防守关（1-4 等）从玩家左右两侧出场；生存 / 高分挑战仍只从右侧进入
         // ==================================================================
         [UnityTest]
-        public IEnumerator WaveSpawns_OnlyFromRightSide()
+        public IEnumerator WaveSpawns_DefendBothSides_ChallengesRightOnly()
         {
             yield return Boot();
 
-            // 防守关 1-4
-            yield return AssertSpawnsOnlyRight(() => _gm.StartLevel(LevelDatabase.IndexOf(0, 3)), 5.4f, 4);
+            // 防守关 1-4：从左右两侧屏幕外入场
+            yield return AssertSpawnSides(() => _gm.StartLevel(LevelDatabase.IndexOf(0, 3)), 8f, 4, true);
 
-            // 生存挑战
+            // 生存挑战：仍只从右侧
             _gm.EnterHub();
             yield return null;
-            yield return AssertSpawnsOnlyRight(() => _gm.StartSurvival(), 3.0f, 1);
+            yield return AssertSpawnSides(() => _gm.StartSurvival(), 4f, 1, false);
 
-            // 高分挑战
+            // 高分挑战：仍只从右侧
             _gm.EnterHub();
             yield return null;
-            yield return AssertSpawnsOnlyRight(() => _gm.StartHighScore(), 3.0f, 2);
+            yield return AssertSpawnSides(() => _gm.StartHighScore(), 4f, 2, false);
         }
 
-        private IEnumerator AssertSpawnsOnlyRight(System.Action start, float duration, int minEnemies)
+        private IEnumerator AssertSpawnSides(System.Action start, float duration, int minEnemies, bool expectBothSides)
         {
             start();
             yield return null;
@@ -1827,15 +1827,17 @@ namespace EmberCorridor.Tests
             Assert.AreEqual(0, _gm.Level.SpawnedTotal);
             Assert.IsFalse(_gm.Level.SpawnsUnlocked);
 
-            // 向右走出一段距离 → 解锁出怪（出怪方向仍只允许在右半场）
+            // 向右走出一段距离 → 解锁出怪
             MovePlayerAway(_gm.Level.Def.playerStart.x + LevelManager.SpawnUnlockDistance + 0.3f);
             yield return null;
             Assert.IsTrue(_gm.Level.SpawnsUnlocked, "向右走出一段距离后应解锁出怪");
 
+            float width = _gm.Level.Def.width;
             HashSet<Enemy> seen = new HashSet<Enemy>();
-            float minSpawnX = float.MaxValue;
+            float minSpawnX = float.MaxValue, maxSpawnX = float.MinValue;
             int edgeSeen = 0;
             float elapsed = 0f;
+            float killTick = 0f;
             while (elapsed < duration)
             {
                 PlayerController p = PlayerController.Instance;
@@ -1846,18 +1848,34 @@ namespace EmberCorridor.Tests
                     if (e != null && seen.Add(e) && !e.IsFlyer && !e.IsBomber && e.Entry == SpawnEntry.Edge)
                     {
                         minSpawnX = Mathf.Min(minSpawnX, e.transform.position.x);
+                        maxSpawnX = Mathf.Max(maxSpawnX, e.transform.position.x);
                         edgeSeen++;
                     }
+                }
+                // 定期清场模拟击杀，让刷怪器持续出怪（同屏上限不会被填满停刷）
+                killTick += Time.deltaTime;
+                if (killTick >= 0.7f)
+                {
+                    killTick = 0f;
+                    Enemy.DestroyAll();
                 }
                 elapsed += Time.deltaTime;
                 yield return null;
             }
 
             Assert.GreaterOrEqual(seen.Count, minEnemies, "应刷出至少 " + minEnemies + " 只敌人");
-            // v5.0：只有从右侧地面走入（Edge）的敌人要求在场地右半；平台跳下 / 破土钻出的敌人允许在场地内分散出现
-            if (edgeSeen > 0)
-                Assert.Greater(minSpawnX, _gm.Level.Def.width * 0.5f,
-                    "从右侧地面走入的敌人应刷在场地右半（飞行怪可从屏幕上方出现；实际最靠左的 Edge 出生点 x = " + minSpawnX + "）");
+            Assert.GreaterOrEqual(edgeSeen, 2, "应观察到至少 2 只从边缘地面走入（Edge）的敌人");
+            if (expectBothSides)
+            {
+                Assert.Less(minSpawnX, 2.0f, "防守关应有敌人从左侧边缘出现（实际最靠左 Edge 出生点 x = " + minSpawnX.ToString("0.00") + "）");
+                Assert.Greater(maxSpawnX, width - 2.0f, "防守关应有敌人从右侧边缘出现（实际最靠右 Edge 出生点 x = " + maxSpawnX.ToString("0.00") + "）");
+            }
+            else
+            {
+                // 平台跳下 / 破土钻出的敌人允许在场地内分散；只校验从右侧地面走入（Edge）的敌人刷在右半场
+                Assert.Greater(minSpawnX, width * 0.5f,
+                    "挑战模式从右侧地面走入的敌人应刷在场地右半（实际最靠左 Edge 出生点 x = " + minSpawnX.ToString("0.00") + "）");
+            }
         }
 
         // ==================================================================
@@ -3964,7 +3982,7 @@ namespace EmberCorridor.Tests
             Assert.Greater(fw.damage, 0f);
             Assert.AreEqual(0.5f, Projectile.FireworkDamageMul, 0.0001f, "路径伤害与爆炸伤害均为基础伤害的一半");
             Assert.AreEqual(0.10f, Projectile.FireworkPierceDecay, 0.0001f, "v5.3：每穿透 1 个敌人伤害 −10%");
-            Assert.AreEqual(0.50f, Projectile.FireworkPierceMinMul, 0.0001f, "v5.3：最低保留初始伤害的 50%");
+            Assert.AreEqual(0.30f, Projectile.FireworkPierceMinMul, 0.0001f, "v5.5：最低保留初始伤害的 30%（原 50%）");
             Assert.AreEqual(0.05f, Enemy.FireworkBurnMaxHpPerSec, 0.0001f, "满级被动灼烧：每秒 5% 最大生命");
             Assert.AreEqual(3f, Enemy.FireworkBurnDuration, 0.0001f, "灼烧持续 3 秒");
 
@@ -3977,13 +3995,13 @@ namespace EmberCorridor.Tests
             {
                 if (line.Contains("灼烧")) mentionBurn = true;
                 if (line.Contains("遍历")) mentionTraverse = true;
-                if (line.Contains("穿透衰减") && line.Contains("10%") && line.Contains("50%")) mentionDecay = true;
+                if (line.Contains("穿透衰减") && line.Contains("10%") && line.Contains("30%")) mentionDecay = true;
             }
             Assert.IsTrue(mentionBurn, "烟花炮图鉴应说明满级被动灼烧");
-            Assert.IsTrue(mentionDecay, "烟花炮图鉴应说明穿透衰减：每穿透 1 个敌人 −10%，最低保留初始伤害的 50%");
+            Assert.IsTrue(mentionDecay, "烟花炮图鉴应说明穿透衰减：每穿透 1 个敌人 −10%，最低保留初始伤害的 30%");
             Assert.IsTrue(mentionTraverse, "烟花炮图鉴应说明命中后遍历剩余弹道决定是否立刻爆炸");
             Assert.IsTrue(fx.summary.Contains("遍历"), "烟花炮图鉴摘要应说明遍历弹道");
-            Assert.IsTrue(fx.summary.Contains("10%") && fx.summary.Contains("50%"), "图鉴摘要应说明穿透衰减与 50% 下限");
+            Assert.IsTrue(fx.summary.Contains("10%") && fx.summary.Contains("30%"), "图鉴摘要应说明穿透衰减与 30% 下限");
             Assert.IsFalse(fx.summary.Contains("各受一次 22 点伤害"), "图鉴摘要不再声称每个敌人固定 22 点伤害");
         }
 
@@ -5229,7 +5247,7 @@ namespace EmberCorridor.Tests
                 Enemy e = Enemy.All[i];
                 if (e != null && e.IsFlyer) flyers2++;
             }
-            Assert.Greater(flyers2, 0, "第二章首领召唤应混入飞行怪");
+            Assert.GreaterOrEqual(flyers2, 2, "第二章首领召唤 6 只应混入至少 2 只飞行怪（v5.5 约 50%，原约 1/3）");
         }
 
         // ==================================================================
@@ -7521,20 +7539,21 @@ namespace EmberCorridor.Tests
         }
 
         // ==================================================================
-        // 113. v5.3 烟花炮穿透削减：每穿透 1 个敌人后续伤害 −10%，最低保留初始伤害 50%
-        //      （路径爆炸 / 终点爆炸 / 连环爆共用当前穿透倍率；第 1 个敌人 = 初始伤害 22，第 8 个起封底 11）
+        // 113. v5.3 烟花炮穿透削减：每穿透 1 个敌人后续伤害 −10%；v5.5 最低保留初始伤害 30%（原 50%）
+        //      （路径爆炸 / 终点爆炸 / 连环爆共用当前穿透倍率；第 1 个敌人 = 初始伤害 22，第 13 个起封底 6.6）
         // ==================================================================
         [UnityTest]
-        public IEnumerator Firework_PenetrationDecay_10PercentEach_Min50Percent()
+        public IEnumerator Firework_PenetrationDecay_10PercentEach_Min30Percent()
         {
-            // 纯公式：1 / 0.9 / 0.81 / 0.729 / … 到 0.5 封底
+            // 纯公式：1 / 0.9 / 0.81 / 0.729 / … 到 0.3 封底（0.9^11 ≈ 0.3138 > 0.3，0.9^12 ≈ 0.2824 → 封底）
             Assert.AreEqual(1.00f, Projectile.FireworkPenetrationMul(0), 0.0001f);
             Assert.AreEqual(0.90f, Projectile.FireworkPenetrationMul(1), 0.0001f);
             Assert.AreEqual(0.81f, Projectile.FireworkPenetrationMul(2), 0.0001f);
             Assert.AreEqual(0.729f, Projectile.FireworkPenetrationMul(3), 0.0001f);
-            Assert.AreEqual(Mathf.Pow(0.9f, 6), Projectile.FireworkPenetrationMul(6), 0.0001f, "第 7 个目标仍是 ×0.9^6 ≈ 0.531");
-            Assert.AreEqual(0.50f, Projectile.FireworkPenetrationMul(7), 0.0001f, "第 8 个目标触及下限 50%");
-            Assert.AreEqual(0.50f, Projectile.FireworkPenetrationMul(20), 0.0001f, "再多穿透也保持 50% 下限");
+            Assert.AreEqual(Mathf.Pow(0.9f, 7), Projectile.FireworkPenetrationMul(7), 0.0001f, "第 8 个目标仍是 ×0.9^7 ≈ 0.478");
+            Assert.AreEqual(Mathf.Pow(0.9f, 11), Projectile.FireworkPenetrationMul(11), 0.0001f, "第 12 个目标仍是 ×0.9^11 ≈ 0.314");
+            Assert.AreEqual(0.30f, Projectile.FireworkPenetrationMul(12), 0.0001f, "第 13 个目标触及下限 30%");
+            Assert.AreEqual(0.30f, Projectile.FireworkPenetrationMul(20), 0.0001f, "再多穿透也保持 30% 下限");
             Assert.AreEqual(22f * 0.9f, 22f * Projectile.FireworkPenetrationMul(1), 0.01f);
 
             yield return Boot();
@@ -7573,7 +7592,9 @@ namespace EmberCorridor.Tests
                 Assert.AreEqual(500f - expectDmg, line[i].Health.currentHp, 0.25f,
                     "第 " + (i + 1) + " 个被穿透的敌人应受 " + expectDmg.ToString("0.00") + " 伤害");
             }
-            Assert.AreEqual(11f, baseDmg * Projectile.FireworkPenetrationMul(n - 1), 0.001f, "第 8 个敌人封底 11 = 初始 22 的 50%");
+            Assert.AreEqual(baseDmg * Mathf.Pow(0.9f, n - 1), baseDmg * Projectile.FireworkPenetrationMul(n - 1), 0.001f,
+                "第 8 个敌人受 22 × 0.9^7 ≈ 10.52（v5.5 下限 30% 即 6.6，尚未封底）");
+            Assert.AreEqual(6.6f, baseDmg * Projectile.FireworkPenetrationMul(12), 0.001f, "穿透 12 个后封底 30% = 22 × 0.3 = 6.6");
         }
 
         // ==================================================================
@@ -7778,6 +7799,211 @@ namespace EmberCorridor.Tests
             Assert.IsTrue(entered, "从屏幕上方外侧飞入的飞行怪应下降到镜头可见范围内");
             Assert.IsTrue(attackedAbove, "飞行怪进入屏幕后才开始攻击动作（上下飞）");
             Assert.LessOrEqual(aboveMargin, 0.001f, "飞行怪在屏幕内才开始攻击动作，不会留在镜头上沿外攻击（相对镜头上沿 " + aboveMargin.ToString("0.00") + "）");
+        }
+
+
+        // ==================================================================
+        // 117. v5.5 飞行自爆兵被击杀时也会自爆：对范围内的玩家与附近怪物造成同样伤害（只炸一次），
+        //      并会把邻近的另一只自爆兵引爆成连锁；远离玩家时被击落不会伤到玩家
+        // ==================================================================
+        [UnityTest]
+        public IEnumerator Bomber_ExplodesWhenKilled_DamagesPlayerAndMonsters()
+        {
+            yield return Boot();
+            yield return StartCleanLevel(0);
+            PlayerController p = PlayerController.Instance;
+            MovePlayerAway(8f);
+            yield return null;
+            yield return null;
+
+            float blast = Enemy.BomberBlastDamage * LevelDatabase.Levels[0].enemyDmgMul;   // 1-1：26 × 0.85 = 22.1
+
+            // ---- 1) 在玩家爆炸范围内被击落 → 玩家与附近怪物都吃自爆伤害 ----
+            p.Health.Init(100f);
+            Enemy bystander = Enemy.Spawn(EnemyKind.Shooter, new Vector2(9.2f, 0f));
+            bystander.Health.Init(500f);
+            Rigidbody2D brb = bystander.GetComponent<Rigidbody2D>();
+            brb.bodyType = RigidbodyType2D.Kinematic;
+            brb.constraints = RigidbodyConstraints2D.FreezeAll;
+            SetPrivateField(bystander, "_shootTimer", 999f);
+
+            Enemy bomber = Enemy.Spawn(EnemyKind.Bomber, new Vector2(9.3f, 2.2f));
+            yield return null;
+            Assert.IsNotNull(bomber);
+            Assert.IsTrue(bomber.IsBomber && bomber.IsAlive, "应为存活的飞行自爆兵");
+            Rigidbody2D rb = bomber.GetComponent<Rigidbody2D>();
+            rb.constraints = RigidbodyConstraints2D.FreezeAll;   // 固定在空中，先不贴到玩家身上
+            yield return null;
+            Assert.IsFalse(bomber.IsBomberAttached, "击落前尚未贴附进入引信");
+            Assert.AreEqual(100f, p.Health.currentHp, 0.01f, "击落前玩家满血");
+
+            bomber.TakeDamage(9999f, DamageSource.Gun, 0f);
+            yield return null;
+            Assert.IsTrue(bomber == null || !bomber.IsAlive, "被击杀的自爆兵应死亡");
+            Assert.AreEqual(100f - blast, p.Health.currentHp, 0.05f, "被击杀时自爆：爆炸范围内的玩家受到自爆伤害（" + blast.ToString("0.0") + "）");
+            Assert.AreEqual(500f - blast, bystander.Health.currentHp, 0.05f, "被击杀时自爆：附近的怪物同样受到自爆伤害");
+
+            float after = p.Health.currentHp;
+            yield return new WaitForSeconds(0.4f);
+            Assert.AreEqual(after, p.Health.currentHp, 0.01f, "只自爆一次，不会重复结算");
+
+            // ---- 2) 远离玩家时被击落：只炸到附近怪物，玩家不受影响 ----
+            Enemy.DestroyAll();
+            yield return null;
+            yield return new WaitForSeconds(0.5f);   // 等受击无敌帧结束
+            MovePlayerAway(6f);
+            p.Health.Init(100f);
+            yield return null;
+
+            Enemy farBystander = Enemy.Spawn(EnemyKind.Shooter, new Vector2(17.2f, 0f));
+            farBystander.Health.Init(500f);
+            Rigidbody2D frb = farBystander.GetComponent<Rigidbody2D>();
+            frb.bodyType = RigidbodyType2D.Kinematic;
+            frb.constraints = RigidbodyConstraints2D.FreezeAll;
+            SetPrivateField(farBystander, "_shootTimer", 999f);
+
+            Enemy farBomber = Enemy.Spawn(EnemyKind.Bomber, new Vector2(17.0f, 2.0f));
+            yield return null;
+            Rigidbody2D frb2 = farBomber.GetComponent<Rigidbody2D>();
+            frb2.constraints = RigidbodyConstraints2D.FreezeAll;
+            yield return null;
+            farBomber.TakeDamage(9999f, DamageSource.Other, 0f);
+            yield return null;
+            Assert.IsTrue(farBomber == null || !farBomber.IsAlive, "远处被击杀的自爆兵同样死亡并自爆");
+            Assert.AreEqual(100f, p.Health.currentHp, 0.01f, "爆炸范围外的玩家不受伤");
+            Assert.AreEqual(500f - blast, farBystander.Health.currentHp, 0.05f, "附近怪物仍被波及");
+
+            // ---- 3) 连锁引爆：击杀一只自爆兵 → 爆炸波及邻近的另一只自爆兵 → 它也被击杀并再次自爆 ----
+            Enemy.DestroyAll();
+            yield return null;
+            Enemy chainBys = Enemy.Spawn(EnemyKind.Shooter, new Vector2(15.4f, 0f));
+            chainBys.Health.Init(500f);
+            Rigidbody2D crb = chainBys.GetComponent<Rigidbody2D>();
+            crb.bodyType = RigidbodyType2D.Kinematic;
+            crb.constraints = RigidbodyConstraints2D.FreezeAll;
+            SetPrivateField(chainBys, "_shootTimer", 999f);
+
+            Enemy bA = Enemy.Spawn(EnemyKind.Bomber, new Vector2(14.4f, 2.2f));
+            Enemy bB = Enemy.Spawn(EnemyKind.Bomber, new Vector2(15.2f, 2.2f));
+            yield return null;
+            bA.GetComponent<Rigidbody2D>().constraints = RigidbodyConstraints2D.FreezeAll;
+            bB.GetComponent<Rigidbody2D>().constraints = RigidbodyConstraints2D.FreezeAll;
+            yield return null;
+            Assert.IsTrue(bA.IsAlive && bB.IsAlive, "两只自爆兵初始都存活");
+            Assert.Less(Enemy.BomberBaseHp * LevelDatabase.Levels[0].enemyHpMul, blast, "自爆兵血量低于一次自爆伤害（会被连锁炸死）");
+
+            bA.TakeDamage(9999f, DamageSource.Gun, 0f);
+            yield return null;
+            Assert.IsTrue(bA == null || !bA.IsAlive, "被击杀的第一只自爆兵死亡");
+            Assert.IsTrue(bB == null || !bB.IsAlive, "邻近的第二只自爆兵被爆炸波及也应死亡并自爆");
+            Assert.AreEqual(500f - blast * 2f, chainBys.Health.currentHp, 0.2f, "连锁两次自爆对附近怪物共造成 2 倍自爆伤害");
+        }
+
+        // ==================================================================
+        // 118. v5.5 飞行怪占比适当提高：推进关名册（第二 / 三章）约 24%（原 18% / 16%）、
+        //      防守池 14% → 24%、生存池第 1 波起提高且上限 22% → 28%；第一章仍不出飞行怪
+        // ==================================================================
+        [UnityTest]
+        public IEnumerator FlyerShare_Increased_InAdvanceDefendAndSurvival()
+        {
+            yield return Boot();
+
+            // ---- 1) 推进关名册：去掉最后战区末尾 6 只固定压力波后统计 ----
+            for (int ch = 1; ch <= 2; ch++)
+            {
+                int flyers = 0, total = 0;
+                for (int st = 0; st < LevelDatabase.StagesPerChapter; st++)
+                {
+                    LevelDef lv = LevelDatabase.Levels[LevelDatabase.IndexOf(ch, st)];
+                    if (lv.type != LevelType.Advance) continue;
+                    for (int z = 0; z < lv.zones.Count; z++)
+                    {
+                        ZoneSpec zone = lv.zones[z];
+                        int usable = zone.roster.Count - (z == lv.zones.Count - 1 ? 6 : 0);
+                        for (int i = 0; i < usable; i++)
+                        {
+                            total++;
+                            if (zone.roster[i] == EnemyKind.Flyer) flyers++;
+                        }
+                    }
+                }
+                float ratio = flyers / (float)total;
+                Assert.Greater(ratio, 0.19f, "第 " + (ch + 1) + " 章推进关飞行怪占比应提高到约 24%（实际 " + ratio.ToString("0.0%") + "，原 16–18%）");
+                Assert.Less(ratio, 0.30f, "第 " + (ch + 1) + " 章推进关飞行怪占比应只是适当增加（实际 " + ratio.ToString("0.0%") + "）");
+            }
+
+            // ---- 2) 防守关出怪池（2-4：允许飞行怪、不允许自爆兵）----
+            MethodInfo pickDefend = typeof(LevelManager).GetMethod("RandomDefendKind", BindingFlags.Instance | BindingFlags.NonPublic);
+            Assert.IsNotNull(pickDefend, "应存在 RandomDefendKind");
+            _gm.StartLevel(LevelDatabase.IndexOf(1, 3));   // 2-4
+            yield return null;
+            const int DN = 3000;
+            int dFlyer = 0;
+            for (int i = 0; i < DN; i++)
+                if ((EnemyKind)pickDefend.Invoke(_gm.Level, null) == EnemyKind.Flyer) dFlyer++;
+            float dRatio = dFlyer / (float)DN;
+            Assert.Greater(dRatio, 0.20f, "防守关飞行怪占比应提高到约 24%（实际 " + dRatio.ToString("0.0%") + "，原 14%）");
+            Assert.Less(dRatio, 0.28f, "防守关飞行怪占比不应过高（实际 " + dRatio.ToString("0.0%") + "）");
+
+            // ---- 3) 生存模式出怪池（第 20 波，飞行怪占比达到上限 28%，原上限 22%）----
+            MethodInfo pickSurv = typeof(LevelManager).GetMethod("RandomSurvivalKind", BindingFlags.Instance | BindingFlags.NonPublic);
+            Assert.IsNotNull(pickSurv, "应存在 RandomSurvivalKind");
+            _gm.EnterHub();
+            yield return null;
+            _gm.StartSurvival();
+            yield return null;
+            const int SN = 3000;
+            int sFlyer = 0;
+            for (int i = 0; i < SN; i++)
+                if ((EnemyKind)pickSurv.Invoke(_gm.Level, new object[] { 20 }) == EnemyKind.Flyer) sFlyer++;
+            float sRatio = sFlyer / (float)SN;
+            Assert.Greater(sRatio, 0.24f, "生存模式高波次飞行怪占比应提高到约 28%（实际 " + sRatio.ToString("0.0%") + "，原上限 22%）");
+            Assert.Less(sRatio, 0.32f, "生存模式飞行怪占比不应过高（实际 " + sRatio.ToString("0.0%") + "）");
+        }
+
+        // ==================================================================
+        // 119. v5.5 防守关空中入场左右双侧：传左侧边缘时空中怪可从左侧 / 右侧外侧高处随机入场；
+        //      挑战模式 / 推进关不传左侧边缘时仍只从上方或右侧高处入场
+        // ==================================================================
+        [UnityTest]
+        public IEnumerator Defend_AirSpawns_FromBothSides_OthersRightOnly()
+        {
+            yield return Boot();
+            _gm.StartLevel(LevelDatabase.IndexOf(1, 3));   // 2-4 防守关
+            yield return null;
+            MethodInfo roll = typeof(LevelManager).GetMethod("RollAirPos", BindingFlags.Instance | BindingFlags.NonPublic);
+            Assert.IsNotNull(roll, "应存在 RollAirPos");
+            const float width = 26f;
+            const float rightEdge = width - 1.2f;
+
+            int leftHigh = 0, rightHigh = 0;
+            for (int i = 0; i < 400; i++)
+            {
+                Vector2 pos = (Vector2)roll.Invoke(_gm.Level, new object[] { true, 1.2f, rightEdge, rightEdge, 1.2f });
+                if (pos.x < 0.0f) leftHigh++;
+                if (pos.x > rightEdge + 1.0f) rightHigh++;
+            }
+            Assert.Greater(leftHigh, 30, "防守关空中怪应能从左侧外侧高处入场（实际 " + leftHigh + " / 400）");
+            Assert.Greater(rightHigh, 30, "防守关空中怪仍可从右侧外侧高处入场（实际 " + rightHigh + " / 400）");
+            Assert.Less(leftHigh + rightHigh, 400, "仍有一半空中怪从屏幕上方入场");
+
+            int legacyLeft = 0;
+            for (int i = 0; i < 200; i++)
+            {
+                Vector2 pos = (Vector2)roll.Invoke(_gm.Level, new object[] { true, 1.2f, rightEdge, rightEdge, float.NaN });
+                if (pos.x < 0.0f) legacyLeft++;
+            }
+            Assert.AreEqual(0, legacyLeft, "未开启双侧（挑战模式 / 推进关）时空中怪仍不会从左侧入场");
+
+            // 防守关等级类型判定：章节防守关开启双侧；挑战竞技场保持单侧
+            PropertyInfo bothProp = typeof(LevelManager).GetProperty("DefendSpawnsBothSides", BindingFlags.Instance | BindingFlags.NonPublic);
+            Assert.IsNotNull(bothProp, "应存在 DefendSpawnsBothSides");
+            Assert.AreEqual(true, (bool)bothProp.GetValue(_gm.Level, null), "章节防守关应开启左右双侧出怪");
+            _gm.EnterHub();
+            yield return null;
+            _gm.StartSurvival();
+            yield return null;
+            Assert.AreEqual(false, (bool)bothProp.GetValue(_gm.Level, null), "生存挑战竞技场保持只从右侧出怪");
         }
 
     }

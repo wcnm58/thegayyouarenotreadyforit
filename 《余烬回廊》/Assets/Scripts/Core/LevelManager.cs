@@ -783,12 +783,15 @@ namespace EmberCorridor
         /// 到期由 UpdatePendingSpawns 真正生成。每 4 只轮换：2 只右侧地面走入、1 只平台顶、1 只破土钻出（射手不钻地）。
         /// </summary>
         private void QueueEnemy(EnemyKind kind, float edgeX, float leftX, float rightX,
-            float groundMinX, float groundMaxX, float playerX, float delay)
+            float groundMinX, float groundMaxX, float playerX, float delay, float leftEdgeX = float.NaN)
         {
             PendingSpawn ps = new PendingSpawn { kind = kind, targetX = float.NaN, delay = Mathf.Max(0f, delay) };
+            bool bothSides = !float.IsNaN(leftEdgeX);   // v5.5：章节防守关从玩家左右两侧出怪
             if (kind == EnemyKind.Flyer || kind == EnemyKind.Bomber)
             {
-                Vector2 air = RollAirPos(kind == EnemyKind.Flyer, leftX, rightX, edgeX);
+                Vector2 air = RollAirPos(kind == EnemyKind.Flyer, leftX, rightX, edgeX, leftEdgeX);
+                if (bothSides && Def != null)
+                    air.x = Mathf.Clamp(air.x, 1.0f, Def.width - 1.0f);   // 留在边界挡板内侧，不会卡在墙外
                 ps.entry = SpawnEntry.Air;
                 ps.x = air.x; ps.y = air.y;
                 _pendingSpawns.Add(ps);
@@ -821,11 +824,16 @@ namespace EmberCorridor
                 }
             }
 
-            // 右侧外地面走入：横向分散（不再 0.42 格挤成一排；射手站位尽量拉开）
+            // 地面走入：v5.5 章节防守关在玩家左 / 右两侧之间随机（各 50%），其余模式仍只从右侧外进入；
+            // 横向分散（不再 0.42 格挤成一排；射手站位尽量拉开）
+            bool fromLeft = bothSides && Random.value < 0.5f;
             ps.entry = SpawnEntry.Edge;
-            ps.x = edgeX + Random.Range(EdgeSpreadMin, EdgeSpreadMax);
+            ps.x = fromLeft
+                ? leftEdgeX - Random.Range(EdgeSpreadMin, EdgeSpreadMax)
+                : edgeX + Random.Range(EdgeSpreadMin, EdgeSpreadMax);
             ps.y = 0f;
-            if (kind == EnemyKind.Shooter) ps.targetX = PickShooterTarget(rightX);
+            if (kind == EnemyKind.Shooter)
+                ps.targetX = fromLeft ? PickShooterTarget(leftEdgeX, true) : PickShooterTarget(rightX);
             _pendingSpawns.Add(ps);
         }
 
@@ -853,11 +861,23 @@ namespace EmberCorridor
             }
         }
 
-        /// <summary>为射手挑一个分散的站位（避免同批射手挤在同一列）；同一战区记录已安排的点，互相至少 1.8 格。</summary>
-        private float PickShooterTarget(float rightX)
+        /// <summary>
+        /// 为射手挑一个分散的站位（避免同批射手挤在同一列）；同一战区记录已安排的点，互相至少 1.8 格。
+        /// fromLeft = true 时镜像到场地左侧（v5.5 防守关左侧入场的射手）。
+        /// </summary>
+        private float PickShooterTarget(float edgeX, bool fromLeft = false)
         {
-            float lo = Mathf.Max(2.5f, rightX - 12f);
-            float hi = Mathf.Max(lo + 1f, rightX - 3.4f);
+            float lo, hi;
+            if (fromLeft)
+            {
+                lo = Mathf.Max(2.5f, edgeX + 3.4f);
+                hi = Mathf.Max(lo + 1f, edgeX + 12f);
+            }
+            else
+            {
+                lo = Mathf.Max(2.5f, edgeX - 12f);
+                hi = Mathf.Max(lo + 1f, edgeX - 3.4f);
+            }
             float best = Random.Range(lo, hi);
             for (int attempt = 0; attempt < 10; attempt++)
             {
@@ -974,9 +994,10 @@ namespace EmberCorridor
         }
 
         /// <summary>
-        /// 飞行怪 / 飞行自爆兵的入场位置（v5.0 统一计算）：一半从屏幕上方（横向随机），一半从屏幕右侧外高处。
+        /// 飞行怪 / 飞行自爆兵的入场位置（v5.0 统一计算）：一半从屏幕上方（横向随机），一半从屏幕右侧外高处；
+        /// v5.5：传入 leftEdgeX（章节防守关）时，侧向高处出场改为左 / 右两侧随机（各 50%），从左侧外侧高处入场。
         /// </summary>
-        private Vector2 RollAirPos(bool flyer, float leftX, float rightX, float rightEdgeX)
+        private Vector2 RollAirPos(bool flyer, float leftX, float rightX, float rightEdgeX, float leftEdgeX = float.NaN)
         {
             Camera cam = Camera.main;
             float topY = (cam != null ? cam.transform.position.y + cam.orthographicSize : 10f) + 1.0f;
@@ -987,7 +1008,10 @@ namespace EmberCorridor
                 float x = Random.Range(lo, hi);
                 return new Vector2(x, topY + Random.Range(0.2f, 1.6f));
             }
-            float rx = rightEdgeX + Random.Range(1.2f, 2.8f);
+            bool fromLeft = !float.IsNaN(leftEdgeX) && Random.value < 0.5f;
+            float rx = fromLeft
+                ? leftEdgeX - Random.Range(1.2f, 2.8f)
+                : rightEdgeX + Random.Range(1.2f, 2.8f);
             float ry = flyer ? Random.Range(5.4f, 8.6f) : Random.Range(5.2f, 8.2f);
             return new Vector2(rx, ry);
         }
@@ -1008,7 +1032,7 @@ namespace EmberCorridor
         /// 入场在右侧外地面 / 平台顶 / 破土钻出 / 空中之间分散；间隔短 / 长交替。
         /// </summary>
         private void UpdateContinuousSpawns(float dt, System.Func<EnemyKind> pick, int cap, float intervalScale,
-            float rightEdgeX, float leftX, float rightX)
+            float rightEdgeX, float leftX, float rightX, float leftEdgeX = float.NaN)
         {
             _spawnCycleTimer += dt;
             _spawnTimer -= dt;
@@ -1037,7 +1061,7 @@ namespace EmberCorridor
             for (int i = 0; i < size; i++)
             {
                 if (i > 0) delay += Random.Range(SpawnStaggerMin, SpawnStaggerMax);
-                QueueEnemy(pick(), rightEdgeX, leftX, rightX, groundMin, groundMax, playerX, delay);
+                QueueEnemy(pick(), rightEdgeX, leftX, rightX, groundMin, groundMax, playerX, delay, leftEdgeX);
             }
             _lastBurstSize = size;
             _spawnBurstCount++;
@@ -1300,7 +1324,7 @@ namespace EmberCorridor
             float r = Random.value;
             float shieldChance = Mathf.Min(0.26f, 0.10f + wave * 0.015f);     // 第 1 波 11.5% → 上限 26%
             float shooterChance = 0.30f;
-            float flyerChance = Mathf.Min(0.22f, 0.08f + wave * 0.012f);      // 第 1 波 9.2% → 上限 22%
+            float flyerChance = Mathf.Min(0.28f, 0.12f + wave * 0.012f);      // v5.5：第 1 波 13.2% → 上限 28%（原 9.2% → 22%）
             float bomberChance = Mathf.Min(0.14f, 0.02f + wave * 0.012f);     // 第 1 波 3.2% → 上限 14%
             if (r < shieldChance) return EnemyKind.Shield;
             if (r < shieldChance + shooterChance) return EnemyKind.Shooter;
@@ -1309,12 +1333,29 @@ namespace EmberCorridor
             return EnemyKind.Rusher;
         }
 
+        /// <summary>
+        /// v5.5：章节防守关（1-4 / 2-4 / 3-4）怪物从玩家左右两侧屏幕外进入（Edge 地面走入与空中侧向入场各 50% 左 / 右）；
+        /// 高分 / 生存挑战竞技场仍保持只从右侧刷新。
+        /// </summary>
+        private bool DefendSpawnsBothSides
+        {
+            get
+            {
+                if (Def == null || Def.type != LevelType.Defend) return false;
+                GameManager gm = GameManager.Instance;
+                return gm == null || (gm.Mode != GameMode.HighScore && gm.Mode != GameMode.Survival);
+            }
+        }
+
+        /// <summary>防守关左侧出生线（v5.5）：对称于右侧出生线 1.2 / width-1.2；非双侧模式返回 NaN。</summary>
+        private float DefendLeftEdgeX { get { return DefendSpawnsBothSides ? 1.2f : float.NaN; } }
+
         private void UpdateDefendSpawns(float dt)
         {
             // 高峰 / 低谷节奏整波同时刷出：高峰出怪多且密，低谷出怪少且疏（章节越高间隔略短）
             float scale = Mathf.Max(0.7f, 1f - Def.chapter * 0.07f);
             UpdateContinuousSpawns(dt, RandomDefendKind, Def.defendMaxAlive, scale,
-                Def.width - 1.2f, 1.2f, Def.width - 1.2f);
+                Def.width - 1.2f, 1.2f, Def.width - 1.2f, DefendLeftEdgeX);
 
             // 进度 50% / 85% 各加一波精英：3 盾兵 + 2 冲锋兵（整波同时刷出，受同屏上限约束）
             float progress = _surviveTimer / Mathf.Max(1f, Def.defendDuration);
@@ -1341,18 +1382,19 @@ namespace EmberCorridor
             {
                 if (Enemy.All.Count + _pendingSpawns.Count >= Def.defendMaxAlive) break;
                 EnemyKind kind = i < 3 ? EnemyKind.Shield : EnemyKind.Rusher;
-                QueueEnemy(kind, edgeX, 1.2f, edgeX, 2.2f, edgeX - 1.4f, playerX, delay);
+                QueueEnemy(kind, edgeX, 1.2f, edgeX, 2.2f, edgeX - 1.4f, playerX, delay, DefendLeftEdgeX);
                 delay += Random.Range(SpawnStaggerMin, SpawnStaggerMax);
             }
         }
 
         private EnemyKind RandomDefendKind()
         {
+            // v5.5：飞行怪占比 14% → 24%（冲锋兵 34% → 30%，射手 28% → 26%）
             float r = Random.value;
-            if (r < 0.34f) return EnemyKind.Rusher;
-            if (r < 0.62f) return EnemyKind.Shooter;
-            if (AllowFlyer && r < 0.76f) return EnemyKind.Flyer;
-            if (AllowBomber && r < 0.86f) return EnemyKind.Bomber;
+            if (r < 0.30f) return EnemyKind.Rusher;
+            if (r < 0.56f) return EnemyKind.Shooter;
+            if (AllowFlyer && r < 0.80f) return EnemyKind.Flyer;
+            if (AllowBomber && r < 0.90f) return EnemyKind.Bomber;
             return EnemyKind.Shield;
         }
 

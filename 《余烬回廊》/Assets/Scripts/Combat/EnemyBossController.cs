@@ -257,7 +257,11 @@ namespace EmberCorridor
                 float ox = -dir * (2.0f + i * 1.4f);
                 EnemyKind kind;
                 if (DefChapter >= 1)
-                    kind = (i % 3 == 1) ? EnemyKind.Shooter : ((i % 3 == 2) ? EnemyKind.Flyer : EnemyKind.Rusher);
+                {
+                    // v5.5：飞行怪占比提高（约 50%）：飞行怪 / 射手 / 飞行怪 / 冲锋兵 循环（原 1/3 飞行怪）
+                    int m = i % 4;
+                    kind = (m == 0 || m == 2) ? EnemyKind.Flyer : (m == 1 ? EnemyKind.Shooter : EnemyKind.Rusher);
+                }
                 else
                     kind = (i % 2 == 1) ? EnemyKind.Shooter : EnemyKind.Rusher;   // 第一章不召唤飞行怪
                 // 飞行自爆兵：简单模式仅第三章、困难模式所有关卡，每波召唤混入 1 只

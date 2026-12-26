@@ -401,6 +401,7 @@ namespace EmberCorridor
         private bool _flyerBobbing;       // 当前是否处于攻击上下飞状态
 
         // ---- 飞行自爆兵 ----
+        private static readonly List<Enemy> _bomberTargetsBuf = new List<Enemy>(64);   // v5.5：自爆结算目标快照（递归连锁时避免遍历中列表变动）
         private bool _bomberAttached;     // 已接触到玩家并停在原地，进入引信倒计时
         private float _bomberFuse;        // 引信剩余时间（秒）
         private bool _bomberExploded;     // 已引爆（供测试 / 表现读取）
@@ -822,6 +823,16 @@ namespace EmberCorridor
         {
             if (_dead) return;
             _dead = true;
+
+            // v5.5：飞行自爆兵被击杀（子弹 / 法术 / 灼烧 / 其它自爆波及）时同样会自爆——
+            // 只要不是自己引爆过、也不是掉出关卡下沿，就在倒下位置结算一次同样的自爆伤害（含对玩家与附近怪物）。
+            // DetonateBomber 内部会再次走 HandleDied（_dead 已为 true → 直接返回），不会重复通知击杀。
+            if (Kind == EnemyKind.Bomber && !_bomberExploded
+                && transform.position.y >= LevelManager.FallDeathY)
+            {
+                DetonateBomber();
+            }
+
             CancelLeap();
             ClearStatusEffects();   // 死亡时清空全部状态效果（灼烧 / 减速 / 冰冻 / 眩晕等），避免残留状态被后续逻辑读到
             if (IsBoss)
@@ -1969,16 +1980,26 @@ namespace EmberCorridor
                     p.Health.TakeDamage(dmg * OutDamageMul, 0.6f);
             }
 
-            // 附近怪物（含首领 / 分身 / 其它自爆兵）：同样受到自爆伤害
-            for (int i = Enemy.All.Count - 1; i >= 0; i--)
+            // 附近怪物（含首领 / 分身 / 其它自爆兵）：同样受到自爆伤害。
+            // v5.5：先做目标快照再结算——被炸死的自爆兵会递归触发新的自爆并修改 Enemy.All，
+            // 原地下标遍历会越界（ArgumentOutOfRangeException）；快照后逐个校验存活再伤害。
+            _bomberTargetsBuf.Clear();
+            for (int i = 0; i < Enemy.All.Count; i++)
             {
                 Enemy e = Enemy.All[i];
+                if (e == null || e == this || e._dead) continue;
+                _bomberTargetsBuf.Add(e);
+            }
+            for (int i = 0; i < _bomberTargetsBuf.Count; i++)
+            {
+                Enemy e = _bomberTargetsBuf[i];
                 if (e == null || e == this || e._dead || !e.IsAlive) continue;
                 float dx = Mathf.Max(0f, Mathf.Abs(e.Center.x - c.x) - e.Width * 0.5f);
                 float dy = Mathf.Max(0f, Mathf.Abs(e.Center.y - c.y) - e.Height * 0.5f);
                 if (dx * dx + dy * dy <= radius * radius)
                     e.TakeDamage(dmg, DamageSource.Other, 0f);
             }
+            _bomberTargetsBuf.Clear();
 
             // 自身引爆死亡：走正常死亡流程（通知击杀 / 清理 / 计分）
             if (_health != null && !_health.IsDead) _health.Kill();

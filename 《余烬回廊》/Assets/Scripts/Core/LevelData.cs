@@ -457,17 +457,17 @@ namespace EmberCorridor
                     EnemyKind kind;
                     if (ch >= 2)
                     {
-                        // 第三章：冲锋兵 / 射手 / 飞行怪 / 飞行自爆兵 / 盾兵混编（飞行怪约 16%、自爆兵约 10%）
-                        kind = r < 0.36 ? EnemyKind.Rusher
-                             : (r < 0.62 ? EnemyKind.Shooter
+                        // 第三章：冲锋兵 / 射手 / 飞行怪 / 飞行自爆兵 / 盾兵混编（v5.5：飞行怪约 24%（原 16%）、自爆兵约 10%）
+                        kind = r < 0.32 ? EnemyKind.Rusher
+                             : (r < 0.54 ? EnemyKind.Shooter
                              : (r < 0.78 ? EnemyKind.Flyer
                              : (r < 0.88 ? EnemyKind.Bomber : EnemyKind.Shield)));
                     }
                     else if (ch == 1)
                     {
-                        // 第二章：冲锋兵 / 射手 / 飞行怪 / 盾兵混编（飞行怪约 18%；不出现飞行自爆兵）
-                        kind = r < 0.40 ? EnemyKind.Rusher
-                             : (r < 0.68 ? EnemyKind.Shooter
+                        // 第二章：冲锋兵 / 射手 / 飞行怪 / 盾兵混编（v5.5：飞行怪约 24%（原 18%）；不出现飞行自爆兵）
+                        kind = r < 0.36 ? EnemyKind.Rusher
+                             : (r < 0.62 ? EnemyKind.Shooter
                              : (r < 0.86 ? EnemyKind.Flyer : EnemyKind.Shield));
                     }
                     else
@@ -587,7 +587,7 @@ namespace EmberCorridor
         }
 
         // ------------------------------------------------------------------
-        // 防守型（每章第 4 关）：封闭竞技场守满时间，敌人只从右侧涌入
+        // 防守型（每章第 4 关）：封闭竞技场守满时间，v5.5 起敌人从玩家左右两侧涌入
         // ------------------------------------------------------------------
         private static LevelDef BuildDefend(int ch)
         {
@@ -595,7 +595,7 @@ namespace EmberCorridor
             {
                 name = ChapterTitles[ch].Substring(ChapterTitles[ch].IndexOf('·') + 1).Trim() + " · " + (ch + 1) + "-4",
                 typeLabel = "防守型",
-                description = "在封闭竞技场里守住 " + Mathf.RoundToInt(150f + ch * 15f) + " 秒，敌人只从右侧涌入",
+                description = "在封闭竞技场里守住 " + Mathf.RoundToInt(150f + ch * 15f) + " 秒，敌人从左右两侧涌入",
                 lootDesc = LootOf(ch),
                 type = LevelType.Defend,
                 background = ChapterBackgrounds[ch],
