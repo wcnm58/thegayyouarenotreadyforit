@@ -1835,8 +1835,14 @@ namespace EmberCorridor
         {
             _facing = toPlayer.x >= 0f ? 1 : -1;
 
-            // 悬停高度：玩家头顶上方，夹在可飞行高度内
+            // 悬停高度：玩家头顶上方，夹在可飞行高度内；v5.4：同时不超过镜头上沿（保证飞进屏幕内再攻击）
             float hoverY = Mathf.Clamp(player.transform.position.y + FlyerHoverHeight, 3.0f, 11.5f);
+            Camera cam = Camera.main;
+            if (cam != null)
+            {
+                float camTop = cam.transform.position.y + cam.orthographicSize;
+                hoverY = Mathf.Max(1.4f, Mathf.Min(hoverY, camTop - 0.6f));
+            }
 
             // 与玩家保持水平距离：太近后撤、太远靠近，距离合适时缓慢游走
             float adx = Mathf.Abs(toPlayer.x);
@@ -1846,8 +1852,9 @@ namespace EmberCorridor
             else if (adx > FlyerMaxDist) moveX = dirX;
             else moveX = dirX * 0.12f;
 
-            // 攻击动作：开火前后一段时间内小幅上下飞
-            if (_shootTimer <= FlyerBobWindow) _flyerBobTimer = Mathf.Max(_flyerBobTimer, 0.05f);
+            // 攻击动作：开火前后一段时间内小幅上下飞（v5.4：屏幕外不做攻击动作）
+            bool onScreen = IsVisibleOnScreen();
+            if (onScreen && _shootTimer <= FlyerBobWindow) _flyerBobTimer = Mathf.Max(_flyerBobTimer, 0.05f);
             _flyerBobbing = _flyerBobTimer > 0f;
             float targetY = hoverY;
             if (_flyerBobTimer > 0f)
@@ -1861,9 +1868,14 @@ namespace EmberCorridor
             v.y = Mathf.Clamp((targetY - Center.y) * 3.2f, -3.2f, 3.2f) * mul;
             _rb.SetVelocity(v);
 
-            // 远程攻击
+            // 远程攻击（v5.4：必须先出现在屏幕以内才会开火；屏幕外只飞入，不攻击）
             _shootTimer -= dt;
             if (_shootTimer > 0f) return;
+            if (!onScreen)
+            {
+                _shootTimer = 0.08f;
+                return;
+            }
 
             Vector2 target = (Vector2)player.transform.position;
             Vector2 dirVec = target - Center;
@@ -2037,6 +2049,12 @@ namespace EmberCorridor
 
             _shootTimer -= dt;
             if (_shootTimer > 0f) return;
+            // v5.4：必须先出现在屏幕以内才会开火（从屏幕外走入的射手不再隔屏开枪）
+            if (!IsVisibleOnScreen())
+            {
+                _shootTimer = 0.08f;
+                return;
+            }
 
             Vector2 target = rock != null ? rock.Center : (Vector2)player.transform.position;
             Vector2 dirVec = target - Center;
@@ -2064,6 +2082,7 @@ namespace EmberCorridor
             _shootTimer -= dt;
             if (_shootTimer > 0f) return;
 
+            if (!IsVisibleOnScreen()) { _shootTimer = 0.08f; return; }   // v5.4：屏幕外不远程攻击
             Vector2 target = (Vector2)player.transform.position;
             Vector2 dirVec = target - Center;
             if (Mathf.Abs(dirVec.x) > 12f || Mathf.Abs(dirVec.y) > 8f) { _shootTimer = 0.25f; return; }
@@ -2074,6 +2093,21 @@ namespace EmberCorridor
             dirVec.Normalize();
             Vector2 origin = Center + dirVec * 0.9f;
             Projectile.LaunchEnemy(origin, dirVec, _bulletSpeed, _bulletDamage * OutDamageMul);
+        }
+
+        /// <summary>
+        /// v5.4：自身中心是否已经进入镜头可见范围（屏幕外不发动远程攻击；必须先出现在屏幕以内）。
+        /// </summary>
+        public bool IsVisibleOnScreen()
+        {
+            Camera cam = Camera.main;
+            if (cam == null) return true;
+            float halfH = cam.orthographicSize;
+            float halfW = halfH * Mathf.Max(0.1f, cam.aspect);
+            Vector3 c = cam.transform.position;
+            Vector2 p = Center;
+            return p.x >= c.x - halfW && p.x <= c.x + halfW
+                && p.y >= c.y - halfH && p.y <= c.y + halfH;
         }
 
         /// <summary>射手到目标之间是否没有实心掩体（矮墙 / 可破坏高台）遮挡。</summary>

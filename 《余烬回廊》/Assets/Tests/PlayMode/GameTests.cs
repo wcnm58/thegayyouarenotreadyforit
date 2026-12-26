@@ -7691,5 +7691,94 @@ namespace EmberCorridor.Tests
             Assert.AreEqual(BreakablePlatform.DefaultMaxHp, bp.hp, 0.001f, "敌方子弹穿过高台不会破坏高台");
         }
 
+        // ==================================================================
+        // 116. 屏幕外不攻击（v5.4）：飞行怪在屏幕外时不朝玩家开火，进入镜头范围后才攻击；
+        //      悬停高度不超过镜头上沿（从上方飞入也一定能出现在屏幕内）
+        // ==================================================================
+        [UnityTest]
+        public IEnumerator Enemies_OutsideScreen_DoNotAttack_UntilVisible()
+        {
+            yield return Boot();
+            yield return StartCleanLevel(0);
+            PlayerController p = PlayerController.Instance;
+            MovePlayerAway(10f);
+            yield return null;
+            yield return null;
+            CameraFollow.Instance.SnapToTarget();
+            yield return null;
+
+            Camera cam = Camera.main;
+            float halfH = cam.orthographicSize;
+            float halfW = halfH * Mathf.Max(0.1f, cam.aspect);
+            Vector3 camPos = cam.transform.position;
+            float camRight = camPos.x + halfW;
+            float camTop = camPos.y + halfH;
+
+            p.Health.Init(100f);
+            float hp0 = p.Health.currentHp;
+
+            // ---- 1) 屏幕右侧外的飞行怪：强制立刻到点，但仍在屏幕外 → 不应开火 ----
+            Enemy off = Enemy.Spawn(EnemyKind.Flyer, new Vector2(camRight + 4f, camPos.y + 1f));
+            yield return null;
+            Assert.IsNotNull(off);
+            Assert.IsFalse(off.IsVisibleOnScreen(), "飞行怪应位于屏幕外（x=" + off.transform.position.x.ToString("0.00") + ", 屏幕右边界=" + camRight.ToString("0.00") + "）");
+            SetPrivateField(off, "_shootTimer", 0.02f);
+
+            float t0 = Time.time;
+            while (Time.time - t0 < 0.7f)
+            {
+                if (off != null && off.IsVisibleOnScreen()) break;   // 若已飞进屏幕则提前结束（右边界外 4 格，0.7 秒最多飞 1.7 格）
+                Assert.AreEqual(hp0, p.Health.currentHp, 0.001f, "屏幕外的飞行怪不应攻击玩家（不应掉血）");
+                if (off == null || !off.IsAlive) break;
+                yield return null;
+            }
+            Assert.IsTrue(off != null && off.IsAlive, "飞行怪应存活");
+            Assert.IsFalse(off.IsVisibleOnScreen(), "0.7 秒内飞行怪仍应在屏幕外（速度 2.4）");
+
+            // ---- 2) 飞入屏幕后才开火：命中玩家时飞行怪必须在屏幕内 ----
+            bool hit = false, hitWhileOffscreen = false;
+            float t1 = Time.time;
+            while (Time.time - t1 < 12f)
+            {
+                if (off == null || !off.IsAlive) break;
+                if (p.Health.currentHp < hp0 - 0.01f)
+                {
+                    if (off.IsVisibleOnScreen()) hit = true;
+                    else hitWhileOffscreen = true;
+                    break;
+                }
+                yield return null;
+            }
+            Assert.IsFalse(hitWhileOffscreen, "飞行怪在屏幕外不应命中玩家");
+            Assert.IsTrue(hit, "飞行怪进入屏幕后应开火并命中玩家");
+            Assert.IsTrue(off.IsVisibleOnScreen(), "命中发生时飞行怪应在屏幕内");
+
+            // ---- 3) 从屏幕上方外侧飞入的飞行怪：悬停高度被镜头上沿限制，会进入屏幕内再攻击 ----
+            Enemy top = Enemy.Spawn(EnemyKind.Flyer, new Vector2(p.transform.position.x + 2.5f, camTop + 2.5f));
+            yield return null;
+            Assert.IsNotNull(top);
+            Assert.IsFalse(top.IsVisibleOnScreen(), "从上方外侧出现的飞行怪初始应在屏幕外");
+            SetPrivateField(top, "_shootTimer", 0.02f);
+
+            bool entered = false, attackedAbove = false;
+            float aboveMargin = 99f;
+            float t2 = Time.time;
+            while (Time.time - t2 < 6f)
+            {
+                if (top == null || !top.IsAlive) break;
+                if (top.IsVisibleOnScreen()) entered = true;
+                if (entered && top.IsFlyerBobbing)
+                {
+                    attackedAbove = true;
+                    aboveMargin = top.transform.position.y - (Camera.main.transform.position.y + Camera.main.orthographicSize);
+                    break;
+                }
+                yield return null;
+            }
+            Assert.IsTrue(entered, "从屏幕上方外侧飞入的飞行怪应下降到镜头可见范围内");
+            Assert.IsTrue(attackedAbove, "飞行怪进入屏幕后才开始攻击动作（上下飞）");
+            Assert.LessOrEqual(aboveMargin, 0.001f, "飞行怪在屏幕内才开始攻击动作，不会留在镜头上沿外攻击（相对镜头上沿 " + aboveMargin.ToString("0.00") + "）");
+        }
+
     }
 }
