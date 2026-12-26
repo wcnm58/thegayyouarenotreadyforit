@@ -78,6 +78,10 @@ namespace EmberCorridor
         /// <summary>攻击 6 件「连环爆」：终点爆炸后触发的小型二次爆炸（50% 伤害、60% 范围）。</summary>
         public const float FireworkSecondaryDamageMul = 0.5f;
         public const float FireworkSecondaryRadiusMul = 0.6f;
+        /// <summary>v5.3 穿透削减：烟花炮每穿透（路径直接命中）1 个敌人，后续穿透伤害 ×0.9（−10%）；爆炸伤害不受影响。</summary>
+        public const float FireworkPierceDecay = 0.10f;
+        /// <summary>v5.3 穿透削减下限：路径穿透伤害最低保留初始伤害（22）的 50%。</summary>
+        public const float FireworkPierceMinMul = 0.50f;
         private bool _fireworkBurn;              // 满级被动：灼烧命中的敌人（每秒 5% 最大生命，3 秒）
         private float _fireworkPathRadiusMul = 1f;   // 攻击 4 件（烟花炮）：路径爆炸范围倍率
         private bool _fireworkSecondary;         // 攻击 6 件（烟花炮）：「连环爆」终点爆炸后的二次爆炸
@@ -359,10 +363,21 @@ namespace EmberCorridor
             }
         }
 
+        /// <summary>
+        /// v5.3 烟花炮穿透削减倍率（只作用于穿透 / 路径伤害，爆炸伤害不变）：已经穿透 pierced 个敌人后的后续穿透伤害倍率。
+        /// 每次穿透 ×（1 − 10%），最低保留初始伤害的 50%：1 / 0.9 / 0.81 / 0.729 / … → ≥ 0.5。
+        /// </summary>
+        public static float FireworkPenetrationMul(int pierced)
+        {
+            int n = Mathf.Max(0, pierced);
+            return Mathf.Max(FireworkPierceMinMul, Mathf.Pow(1f - FireworkPierceDecay, n));
+        }
+
         // ------------------------------------------------------------------
         // 弹道遍历：每次命中后的下一次遍历，若剩余弹道路径上已无（未命中）敌人，立刻原地爆炸；
         // 否则继续沿直线飞行，直到再次命中或飞完整个射程。
-        // 伤害：路径命中的范围伤害与终点 / 提前爆炸伤害均为基础伤害的 50%。
+        // 伤害：路径命中的范围伤害与终点 / 提前爆炸伤害均为基础伤害的 50%；
+        // v5.3 起只有「穿透 / 路径伤害」每穿透 1 个敌人 ×0.9（最低 50% 初始伤害）；终点 / 提前爆炸与连环爆伤害保持不变。
         // ------------------------------------------------------------------
         private void UpdateFirework(float dt)
         {
@@ -372,14 +387,14 @@ namespace EmberCorridor
             // 1) 命中后的下一次遍历：实时遍历剩余弹道，若前方已无敌人则立刻爆炸（对范围内敌人造成伤害）
             if (_fwHitCount > 0 && !HasEnemyOnFireworkPath(transform.position, dir, _fwRemaining, _fwHit))
             {
-                FireworkBlast(transform.position, _splashRadius * FireworkFinalRadiusMul, true);
+                FireworkBlast(transform.position, _splashRadius * FireworkFinalRadiusMul, true);   // 爆炸伤害不变（不吃穿透削减）
                 return;
             }
 
             // 2) 飞完整个射程：终点爆炸
             if (_fwRemaining <= 0.0001f)
             {
-                FireworkBlast(transform.position, _splashRadius * FireworkFinalRadiusMul, true);
+                FireworkBlast(transform.position, _splashRadius * FireworkFinalRadiusMul, true);   // 爆炸伤害不变
                 return;
             }
 
@@ -407,16 +422,18 @@ namespace EmberCorridor
             {
                 Enemy e = _fwFrameHits[i];
                 if (e == null || !e.IsAlive || _fwHit.Contains(e)) continue;
+                // v5.3：先按「此前已穿透的敌人数」取本次穿透伤害倍率（第 1 个敌人 100%，第 2 个 90%，…，最低 50%），再计入本次穿透
+                float penMul = FireworkPenetrationMul(_fwHitCount);
                 _fwHitCount++;
                 stopPos = e.Center;   // 命中后停在该敌人的位置；下一帧从弹体位置继续遍历剩余弹道
-                FireworkBlast(e.Center, _splashRadius * _fireworkPathRadiusMul, false);
+                FireworkBlast(e.Center, _splashRadius * _fireworkPathRadiusMul, false, penMul);
                 if (_dead) return;
             }
             transform.position = new Vector3(stopPos.x, stopPos.y, 0f);
 
             if (_fwRemaining <= 0.0001f)
             {
-                FireworkBlast(transform.position, _splashRadius * FireworkFinalRadiusMul, true);
+                FireworkBlast(transform.position, _splashRadius * FireworkFinalRadiusMul, true);   // 爆炸伤害不变
             }
         }
 
@@ -450,14 +467,16 @@ namespace EmberCorridor
 
         /// <summary>
         /// 烟花炮范围伤害（路径命中或终点 / 提前爆炸）：对半径内尚未被本发命中的存活敌人造成
-        /// 基础伤害 50% 的伤害（finalBlast 为 true 时结算后销毁弹体）。
+        /// 初始伤害 50% × dmgMul 的伤害（finalBlast 为 true 时结算后销毁弹体）。
+        /// v5.3：dmgMul 只用于路径穿透伤害（当前穿透削减倍率）；终点 / 提前爆炸传 1（爆炸伤害不变），二次爆炸按爆炸伤害的 50%。
         /// 满级被动开启时，对命中后仍存活的敌人附加「灼烧」（每秒 5% 最大生命，持续 3 秒）。
         /// </summary>
-        private void FireworkBlast(Vector2 pos, float radius, bool finalBlast)
+        private void FireworkBlast(Vector2 pos, float radius, bool finalBlast, float dmgMul = 1f)
         {
             if (_dead) return;
             _fwBlastCount++;
-            int hitCount = DealFireworkBlast(pos, radius, _damage * FireworkDamageMul, _fireworkBurn, _fwHit);
+            float blastDmg = _damage * FireworkDamageMul * dmgMul;
+            int hitCount = DealFireworkBlast(pos, radius, blastDmg, _fireworkBurn, _fwHit);
 
             FlashEffect.Spawn(pos, radius, new Color(1f, 0.55f, 0.78f, 0.85f), finalBlast ? 0.26f : 0.2f);
             if (hitCount > 0)
@@ -474,11 +493,11 @@ namespace EmberCorridor
             {
                 FlashEffect.Spawn(pos, radius * 1.15f, new Color(1f, 0.42f, 0.65f, 0.55f), 0.24f);
                 CameraFollow.Shake(0.24f, 0.12f);
-                // 攻击 6 件（烟花炮）「连环爆」：终点 / 提前爆炸后再触发一次小型二次爆炸（50% 伤害、60% 范围，0.4 秒后）
+                // 攻击 6 件（烟花炮）「连环爆」：终点 / 提前爆炸后再触发一次小型二次爆炸（50% 伤害、60% 范围，0.4 秒后；爆炸伤害不变）
                 if (_fireworkSecondary)
                 {
                     DelayedExplosion.Spawn(pos, radius * FireworkSecondaryRadiusMul,
-                        _damage * FireworkDamageMul * FireworkSecondaryDamageMul);
+                        blastDmg * FireworkSecondaryDamageMul);
                 }
                 _fwExploded = true;
                 _dead = true;
@@ -541,9 +560,16 @@ namespace EmberCorridor
                     SolidCover cover = col.GetComponent<SolidCover>();
                     if (cover != null && cover.blockEnemyBullets)
                     {
-                        FlashEffect.Spawn(pos, 0.30f, new Color(0.82f, 0.42f, 1f, 0.75f), 0.14f);
-                        Kill();
-                        return true;
+                        // v5.3：玩家站在可破坏高台顶面时，该高台不再为本发敌方子弹提供掩体（子弹可穿过平台命中台上的玩家）；
+                        // 玩家不在台上（躲在平台下方 / 后方）时仍照旧挡下
+                        BreakablePlatform bpCover = col.GetComponent<BreakablePlatform>();
+                        if (bpCover == null || !bpCover.PlayerOnTop())
+                        {
+                            FlashEffect.Spawn(pos, 0.30f, new Color(0.82f, 0.42f, 1f, 0.75f), 0.14f);
+                            Kill();
+                            return true;
+                        }
+                        continue;
                     }
                     // 敌方子弹穿过薄平台
                     continue;

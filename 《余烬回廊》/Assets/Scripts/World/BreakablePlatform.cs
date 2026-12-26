@@ -85,6 +85,23 @@ namespace EmberCorridor
             Destroy(gameObject);
         }
 
+        /// <summary>
+        /// v5.3：玩家是否正站在这块可破坏高台的顶面（脚底贴着平台顶、水平落在平台范围内）。
+        /// 用于敌方远程判定：玩家站在高台上时，这块高台不再挡敌方子弹 / 不再挡射手视线，避免高台变成对远程无敌的安全区。
+        /// </summary>
+        public bool PlayerOnTop()
+        {
+            if (Broken) return false;
+            PlayerController pc = PlayerController.Instance;
+            if (pc == null || pc.Health == null || pc.Health.IsDead) return false;
+            Collider2D c = _col != null ? _col : GetComponent<Collider2D>();
+            if (c == null) return false;
+            Bounds b = c.bounds;
+            Vector3 p = pc.transform.position;
+            float feetY = p.y - PlayerController.Height * 0.5f;
+            return p.x >= b.min.x - 0.25f && p.x <= b.max.x + 0.25f && Mathf.Abs(feetY - b.max.y) <= 0.35f;
+        }
+
         private void RefreshVisual()
         {
             float ratio = HpRatio;

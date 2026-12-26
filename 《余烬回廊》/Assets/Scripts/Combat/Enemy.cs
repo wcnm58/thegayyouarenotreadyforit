@@ -105,6 +105,10 @@ namespace EmberCorridor
 
         /// <summary>远程敌人（射手）的近身盲区：玩家靠近到这个水平距离内时不会被它攻击（不开火、无接触伤害）。</summary>
         public const float ShooterDeadZone = 3.2f;
+        // ---- v5.3 射手追击：射程内没有玩家时主动向玩家推进，追到停步距离后停下开火 ----
+        public const float ShooterRangeX = 11f;          // 射手水平射程
+        public const float ShooterRangeY = 5.0f;         // 垂直射程（v5.3：4.5 → 5.0，站在可破坏高台顶面 4.4 的玩家也在射程内）
+        public const float ShooterChaseStopDist = 6.5f;  // 追到离玩家约 6.5 格就停下（仍在 11 格射程内、3.2 格盲区之外）
 
         // ---- 基础数值常量（图鉴与测试引用；实际生成时再乘关卡 / 章节倍率）----
         public const float RusherBaseHp = 50f;
@@ -1708,11 +1712,12 @@ namespace EmberCorridor
         }
 
         /// <summary>
-        /// 射手行走（战区入场 / 被击退后回位）：朝目标 x 走，遇到平台边缘 / 断口时复用近战怪的跨跳逻辑
+        /// 射手行走（战区入场 / 被击退后回位 / v5.3 追击玩家）：朝目标 x 走，遇到平台边缘 / 断口时复用近战怪的跨跳逻辑
         /// （只找同高或略低的落脚面，不往高台上跳）；跳不过去就停在边缘，不会直接走进空隙掉出平台。
+        /// allowDrop = true 时（追击玩家）：玩家在下方且前方有落脚面 → 直接走出平台边缘落下（不会走进深渊）。
         /// 返回 true 表示还在行走（尚未就位）；false 表示已到达目标或停在边缘。
         /// </summary>
-        private bool UpdateWalkIn(float dt, ref Vector2 v, float targetX)
+        private bool UpdateWalkIn(float dt, ref Vector2 v, float targetX, bool allowDrop = false, float playerFeetY = 0f)
         {
             float dx = targetX - transform.position.x;
             if (Mathf.Abs(dx) <= 0.2f && CheckGroundBelow()) return false;
@@ -1783,6 +1788,18 @@ namespace EmberCorridor
 
                     if (!jumped)
                     {
+                        // v5.3：追击玩家时若玩家在下方（例如射手站在高台 / 平台上、玩家跑到下层），
+                        // 前方有落脚面就直接走出平台边缘自然落下，而不是停在边缘；前方是深渊则仍停在边缘
+                        if (allowDrop && playerFeetY < feetY - 0.35f)
+                        {
+                            float probeX = transform.position.x + dir * (Width * 0.5f + 0.35f);
+                            if (HasGroundBelow(probeX, feetY - 0.05f, 7f))
+                            {
+                                v.x = dir * walkSpeed;
+                                _rb.SetVelocity(v);
+                                return true;
+                            }
+                        }
                         // v4.8：矮墙级别的小落差（≤2.2 格）直接走下去；否则停在边缘，不往空隙里走
                         if (SmallDropAhead(dir, feetY))
                         {
@@ -1957,7 +1974,8 @@ namespace EmberCorridor
         }
 
         // ------------------------------------------------------------------
-        // 射手：站桩射击（被嘲讽时改为打岩土山）
+        // 射手：射程内有玩家时站定射击；射程内没有玩家时像近战怪一样主动追击（v5.3）。
+        // 被嘲讽时改为打岩土山。
         // ------------------------------------------------------------------
         private void UpdateShooter(float dt, Vector2 v, Vector2 toPlayer, PlayerController player, RockWall rock)
         {
@@ -1968,7 +1986,27 @@ namespace EmberCorridor
                 _zoneAnchorX = transform.position.x;
                 _walkInTargetX = float.NaN;
             }
-            else if (!float.IsNaN(_zoneAnchorX) && CheckGroundBelow() && Mathf.Abs(transform.position.x - _zoneAnchorX) > 1.5f)
+
+            // v5.3：射程内没有玩家（或玩家在射程边缘 / 跑远 / 上下换层）时，射手不再原地站桩——
+            // 像近战怪一样朝玩家推进（跨断口、跳矮墙，玩家在下方时走出平台边缘落下），
+            // 追到离玩家 ShooterChaseStopDist 格左右（仍在射程内）就近停下开火；玩家再跑远则继续追。
+            bool playerInRange = Mathf.Abs(toPlayer.x) < ShooterRangeX && Mathf.Abs(toPlayer.y) < ShooterRangeY;
+            bool tooFarToEngage = Mathf.Abs(toPlayer.x) > ShooterChaseStopDist;
+            if (rock == null && (!playerInRange || tooFarToEngage))
+            {
+                Vector2 playerPos = player.transform.position;
+                int dirToPlayer = toPlayer.x >= 0f ? 1 : -1;
+                // 玩家超出垂直射程（站得很高）时追到其正下方等待；否则追到留出停步距离的位置
+                float targetX = toPlayer.y >= ShooterRangeY
+                    ? playerPos.x
+                    : playerPos.x - dirToPlayer * ShooterChaseStopDist;
+                float playerFeetY = playerPos.y - PlayerController.Height * 0.5f;
+                bool moving = UpdateWalkIn(dt, ref v, targetX, true, playerFeetY);
+                _zoneAnchorX = transform.position.x;   // 追击途中持续更新锚点，避免被旧的出生站位拉回去
+                if (moving) return;
+            }
+            else if (rock == null && !float.IsNaN(_zoneAnchorX) && CheckGroundBelow()
+                && Mathf.Abs(transform.position.x - _zoneAnchorX) > 1.5f)
             {
                 // 被击退 / 顶飞离开站位：走回原位（同样会跨跳断口，不会走进空隙）
                 if (UpdateWalkIn(dt, ref v, _zoneAnchorX)) return;
@@ -2004,7 +2042,7 @@ namespace EmberCorridor
             Vector2 dirVec = target - Center;
             bool inRange = rock != null
                 ? dirVec.sqrMagnitude < 12f * 12f
-                : (Mathf.Abs(dirVec.x) < 11f && Mathf.Abs(dirVec.y) < 4.5f);
+                : (Mathf.Abs(dirVec.x) < ShooterRangeX && Mathf.Abs(dirVec.y) < ShooterRangeY);
             if (!inRange) return;
 
             _shootTimer = _shootInterval * Random.Range(0.85f, 1.15f) / Mathf.Max(0.2f, AtkSpeedMul);
@@ -2048,7 +2086,14 @@ namespace EmberCorridor
                 Collider2D c = hits[i].collider;
                 if (c == null || c.isTrigger || c == _col) continue;
                 SolidCover cover = c.GetComponent<SolidCover>();
-                if (cover != null && cover.blockEnemyBullets) return false;
+                if (cover != null && cover.blockEnemyBullets)
+                {
+                    // v5.3：玩家站在可破坏高台顶面时，该高台不再遮挡射线（射手可正常瞄准台上的玩家）；
+                    // 玩家不在台上（躲在平台后方 / 下方）时仍然算被掩体遮挡
+                    BreakablePlatform bp = c.GetComponent<BreakablePlatform>();
+                    if (bp != null && bp.PlayerOnTop()) continue;
+                    return false;
+                }
             }
             return true;
         }

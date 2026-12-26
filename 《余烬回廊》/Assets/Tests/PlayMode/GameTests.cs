@@ -2593,8 +2593,10 @@ namespace EmberCorridor.Tests
             Assert.AreEqual(0.15f, lo.WeaponFireRateBonus, 0.0001f, "攻击 4 件当前武器强化：默认拿弓箭射速 +15%");
             Assert.AreEqual(2 * 0.032f + 0.01f, lo.Lifesteal, 0.001f, "2 紫汲取 3.2% × 2 + 生存 2 件 1% = 7.4%");
 
-            Enemy dummy = Enemy.Spawn(EnemyKind.Shooter, new Vector2(14f, 0f));
+            // v5.3：射手会追击射程外 / 过远的玩家；本测试只把 dummy 当木桩，放在玩家 6 格内（不触发追击）并屏蔽开火计时
+            Enemy dummy = Enemy.Spawn(EnemyKind.Shooter, new Vector2(8f, 0f));
             dummy.Health.Init(1000f);
+            SetPrivateField(dummy, "_shootTimer", 999f);
             yield return null;
             p.Health.Init(100f);
             p.Health.currentHp = 50f;
@@ -2659,8 +2661,9 @@ namespace EmberCorridor.Tests
             lo = RuneRuntime.Instance.Loadout;
             Assert.AreEqual(0.096f * (1f + 0.7f + 0.49f + 0.343f + 0.2401f + 0.16807f) + 0.08f, lo.DamageBonus, 0.001f, "6 紫灼痕递减叠加 + 攻击 2 件 8%");
             Assert.IsTrue(lo.Set4(RuneCategory.Attack) && lo.Set6(RuneCategory.Attack));
-            Enemy burnTarget = Enemy.Spawn(EnemyKind.Shooter, new Vector2(14f, 0f));
+            Enemy burnTarget = Enemy.Spawn(EnemyKind.Shooter, new Vector2(8f, 0f));
             burnTarget.Health.Init(200f);
+            SetPrivateField(burnTarget, "_shootTimer", 999f);   // v5.3：放在玩家 6 格内不追击 + 不反击的木桩
             yield return null;
             float b0 = burnTarget.Health.currentHp;
             burnTarget.TakeDamage(20f, DamageSource.Gun, 1f);
@@ -2779,6 +2782,7 @@ namespace EmberCorridor.Tests
             Assert.IsTrue(RuneRuntime.Instance.Loadout.Set6(RuneCategory.Attack));
             RuneRuntime.Instance.Loadout.ExtraHitChance = 0f;   // 攻击 4 件自带 10% 额外一击：本节验证固定伤害，先关闭随机额外一击
 
+            MovePlayerAway(10f);   // v5.3：玩家靠近，避免木桩射手追击移动
             Enemy e1 = Enemy.Spawn(EnemyKind.Shooter, new Vector2(14f, 0f));
             Enemy e2 = Enemy.Spawn(EnemyKind.Shooter, new Vector2(16f, 0f));
             e1.Health.Init(200f);
@@ -2809,6 +2813,8 @@ namespace EmberCorridor.Tests
             yield return null;
             Enemy bombTarget = Enemy.Spawn(EnemyKind.Shooter, new Vector2(18f, 0f));
             bombTarget.Health.Init(300f);
+            MovePlayerAway(12.5f);   // v5.3：玩家站到炸弹落点 5.5 格外、目标射手 5.5 格内 → 目标不追击，玩家不被爆炸波及
+            SetPrivateField(bombTarget, "_shootTimer", 999f);
             yield return null;
             WeaponDef bomb = WeaponDatabase.Guns[3];
             Projectile.LaunchThrown(bomb, new Vector2(16f, 4f), new Vector2(18f, 0f), 1f, false, false, 1f, true);
@@ -3957,6 +3963,8 @@ namespace EmberCorridor.Tests
             Assert.Greater(fw.splashRadius, 0f, "终点爆炸应有范围伤害半径");
             Assert.Greater(fw.damage, 0f);
             Assert.AreEqual(0.5f, Projectile.FireworkDamageMul, 0.0001f, "路径伤害与爆炸伤害均为基础伤害的一半");
+            Assert.AreEqual(0.10f, Projectile.FireworkPierceDecay, 0.0001f, "v5.3：每穿透 1 个敌人伤害 −10%");
+            Assert.AreEqual(0.50f, Projectile.FireworkPierceMinMul, 0.0001f, "v5.3：最低保留初始伤害的 50%");
             Assert.AreEqual(0.05f, Enemy.FireworkBurnMaxHpPerSec, 0.0001f, "满级被动灼烧：每秒 5% 最大生命");
             Assert.AreEqual(3f, Enemy.FireworkBurnDuration, 0.0001f, "灼烧持续 3 秒");
 
@@ -3964,18 +3972,19 @@ namespace EmberCorridor.Tests
             CodexEntry fx = CodexDatabase.Weapons[4];
             Assert.AreEqual("烟花炮", fx.name);
             Assert.IsTrue(fx.summary.Contains("穿透"));
-            bool mentionBurn = false, mentionTraverse = false, mentionHalved = false;
+            bool mentionBurn = false, mentionTraverse = false, mentionDecay = false;
             foreach (string line in fx.stats)
             {
                 if (line.Contains("灼烧")) mentionBurn = true;
                 if (line.Contains("遍历")) mentionTraverse = true;
-                if (line.Contains("50%") || line.Contains("减半")) mentionHalved = true;
+                if (line.Contains("穿透衰减") && line.Contains("10%") && line.Contains("50%")) mentionDecay = true;
             }
             Assert.IsTrue(mentionBurn, "烟花炮图鉴应说明满级被动灼烧");
-            Assert.IsFalse(mentionHalved, "烟花炮图鉴不再出现「伤害减半 / 50%」的描述");
+            Assert.IsTrue(mentionDecay, "烟花炮图鉴应说明穿透衰减：每穿透 1 个敌人 −10%，最低保留初始伤害的 50%");
             Assert.IsTrue(mentionTraverse, "烟花炮图鉴应说明命中后遍历剩余弹道决定是否立刻爆炸");
             Assert.IsTrue(fx.summary.Contains("遍历"), "烟花炮图鉴摘要应说明遍历弹道");
-            Assert.IsFalse(fx.summary.Contains("50%") || fx.summary.Contains("减半"), "图鉴摘要不再出现「伤害减半 / 50%」的描述");
+            Assert.IsTrue(fx.summary.Contains("10%") && fx.summary.Contains("50%"), "图鉴摘要应说明穿透衰减与 50% 下限");
+            Assert.IsFalse(fx.summary.Contains("各受一次 22 点伤害"), "图鉴摘要不再声称每个敌人固定 22 点伤害");
         }
 
         // ==================================================================
@@ -4093,6 +4102,7 @@ namespace EmberCorridor.Tests
             e.Health.Init(hp);
             Rigidbody2D rb = e.GetComponent<Rigidbody2D>();
             rb.bodyType = RigidbodyType2D.Kinematic;
+            rb.constraints = RigidbodyConstraints2D.FreezeAll;   // v5.3：冻结位置，射手不会因追击玩家而漂移
             rb.SetVelocity(Vector2.zero);
             e.transform.position = new Vector3(center.x, center.y, 0f);
             return e;
@@ -4108,6 +4118,8 @@ namespace EmberCorridor.Tests
             yield return StartCleanLevel(0);
             Enemy.DestroyAll();
             yield return null;
+            MovePlayerAway(10f);   // v5.3：玩家站在射手附近，避免木桩射手因追击玩家而移动
+            yield return null;
 
             WeaponDef fw = WeaponDatabase.Guns[4];
             float range = fw.projectileSpeed * fw.lifetime;
@@ -4119,7 +4131,7 @@ namespace EmberCorridor.Tests
             Enemy e1 = PinShooter(new Vector2(origin.x + 5f, 0.6f), 300f);
             Enemy e2 = PinShooter(new Vector2(origin.x + 10f, 0.6f), 300f);
             Enemy side = PinShooter(new Vector2(origin.x + 5f, 2.1f), 300f);
-            Enemy nearEnd = PinShooter(new Vector2(origin.x + 11f, 2.6f), 300f);
+            Enemy nearEnd = PinShooter(new Vector2(origin.x + 10f, 3.2f), 300f);
             Enemy bystander = PinShooter(new Vector2(origin.x + 5f, 5.5f), 300f);
             yield return null;
             Assert.Greater(e1.transform.position.y, 0.55f);
@@ -4131,21 +4143,23 @@ namespace EmberCorridor.Tests
             Assert.AreEqual(range, p.FireworkTotalRange, 0.01f, "射程恢复为 弹速 × 存活时间 = 25.2 格");
             Assert.AreEqual(dmg, 22f, 0.001f, "路径 / 爆炸伤害均为基础伤害 44 的 50% = 22");
 
-            // 飞行 0.4 秒（7.2 格）：已命中 e1 一次，路径范围伤害 11；前方还有 e2 → 继续穿透
+            // 飞行 0.4 秒（7.2 格）：已命中 e1 一次（第 1 个被穿透的敌人 → 初始伤害 22）；前方还有 e2 → 继续穿透
             yield return new WaitForSeconds(0.4f);
             Assert.IsTrue(p != null, "命中 e1 后前方仍有 e2：继续穿透飞行，不提前爆炸");
             Assert.AreEqual(1, p.FireworkHitCount, "路径命中次数 1");
             Assert.AreEqual(1, p.FireworkBlastCount, "路径命中的范围爆炸 1 次");
-            Assert.AreEqual(300f - dmg, e1.Health.currentHp, 0.05f, "路径命中的 e1 受 11（基础 22 的一半）");
-            Assert.AreEqual(300f - dmg, side.Health.currentHp, 0.05f, "e1 路径命中的 1.8 格范围爆炸波及 side，同样受 11");
+            Assert.AreEqual(300f - dmg, e1.Health.currentHp, 0.05f, "路径命中的 e1 受初始伤害 22（尚未衰减）");
+            Assert.AreEqual(300f - dmg, side.Health.currentHp, 0.05f, "e1 路径命中的 1.8 格范围爆炸波及 side，同样受 22");
             Assert.AreEqual(300f, e2.Health.currentHp, 0.05f, "e2 尚未命中");
             Assert.AreEqual(300f, nearEnd.Health.currentHp, 0.05f, "尚未到达 e2，提前爆炸未发生");
 
             // 继续飞行：命中 e2 后前方弹道已无未命中敌人 → 立刻在 e2 附近原地爆炸，不等飞到射程终点
+            // v5.3：穿透伤害逐级削减（e2 是第 2 个被穿透的敌人 → 22 × 0.9 = 19.8）；爆炸伤害不变（nearEnd 仍吃 22）
+            float dmg2 = dmg * Projectile.FireworkPenetrationMul(1);
             yield return new WaitForSeconds(0.6f);
             Assert.IsTrue(p == null, "命中 e2 后前方无敌人：立刻原地爆炸并销毁（0.6 秒内远早于 1.4 秒射程终点）");
-            Assert.AreEqual(300f - dmg, e2.Health.currentHp, 0.05f, "路径命中的 e2 同样只受 11");
-            Assert.AreEqual(300f - dmg, nearEnd.Health.currentHp, 0.05f, "提前爆炸（范围 ×1.25 = 2.25 格）对范围内 nearEnd 造成 11");
+            Assert.AreEqual(300f - dmg2, e2.Health.currentHp, 0.05f, "第 2 个路径目标只受穿透削减后的 22 × 0.9 = 19.8");
+            Assert.AreEqual(300f - dmg, nearEnd.Health.currentHp, 0.05f, "提前爆炸伤害不变（仍为 22，不吃穿透削减）：nearEnd 只被提前爆炸命中（范围 ×1.25 = 2.25 格，位于 e2 路径范围 1.8 之外）");
             Assert.AreEqual(300f, bystander.Health.currentHp, 0.05f, "不在弹道与爆炸范围内的敌人不受伤");
         }
 
@@ -4158,6 +4172,8 @@ namespace EmberCorridor.Tests
             yield return Boot();
             yield return StartCleanLevel(0);
             Enemy.DestroyAll();
+            yield return null;
+            MovePlayerAway(8f);    // v5.3：玩家站在射手附近（lone 距玩家 3 格、sideEnd 在盲区内），避免木桩射手因追击玩家而移动
             yield return null;
             WeaponDef fw = WeaponDatabase.Guns[4];
             float range = fw.projectileSpeed * fw.lifetime;
@@ -4175,8 +4191,9 @@ namespace EmberCorridor.Tests
                 false, false, null, 1f, 1f, false, false, false, false);
             yield return new WaitForSeconds(0.8f);
             Assert.IsTrue(one == null, "命中最后一个敌人后前方无敌人：立刻原地爆炸，不飞到射程终点");
-            Assert.AreEqual(300f - dmg, lone.Health.currentHp, 0.05f, "lone 只受一次路径范围伤害 11，不会在爆炸中二次结算");
-            Assert.AreEqual(300f - dmg, sideEnd.Health.currentHp, 0.05f, "提前爆炸造成 11");
+            Assert.AreEqual(300f - dmg, lone.Health.currentHp, 0.05f, "lone 只受一次路径伤害 22，不会在爆炸中二次结算");
+            // sideEnd 与 lone 垂直相距 2.6 格：碰撞体半高 0.55 → 距 lone 中心 2.05 格内，会被 lone 的路径范围爆炸（半径 1.8）同时命中，吃初始伤害 22
+            Assert.AreEqual(300f - dmg, sideEnd.Health.currentHp, 0.05f, "路径爆炸范围内的 sideEnd 与 lone 同时吃初始伤害 22，不会在提前爆炸中二次结算");
             Assert.AreEqual(300f, farTarget.Health.currentHp, 0.05f, "未飞到射程终点：终点附近目标不受伤");
 
             // B) 前方没有任何敌人：一路飞到射程终点（25.2 格）才原地爆炸
@@ -4204,6 +4221,8 @@ namespace EmberCorridor.Tests
             yield return Boot();
             yield return StartCleanLevel(0);
             Enemy.DestroyAll();
+            yield return null;
+            MovePlayerAway(8f);   // v5.3：玩家站在目标射手附近（距目标 3 格，盲区内不开火也不追击）
             yield return null;
             WeaponDef fw = WeaponDatabase.Guns[4];
             float dmg = fw.damage * Projectile.FireworkDamageMul;
@@ -4481,7 +4500,9 @@ namespace EmberCorridor.Tests
             Assert.AreEqual(22f, fwHit, 0.001f, "烟花炮单发对单伤害 = 基础 44 × 50% = 22");
 
             float fwSingle = SustainedDps(fw, fwHit);
-            float fwGroup2 = fwSingle * 2f;
+            // v5.3 穿透削减：第 1 个目标 100%，第 2 个 90%，第 3 个 81%…（最低 50%）
+            float fwGroup2 = fwSingle * (1f + Projectile.FireworkPenetrationMul(1));
+            float fwGroup3 = fwSingle * (1f + Projectile.FireworkPenetrationMul(1) + Projectile.FireworkPenetrationMul(2));
             float bowDps = SustainedDps(bow, bow.damage);
             float musketDps = SustainedDps(musket, musket.damage);
             float cannonDps = SustainedDps(cannon, cannon.damage);
@@ -4491,8 +4512,9 @@ namespace EmberCorridor.Tests
             Assert.Less(fwSingle, cannonDps, "烟花炮对单 DPS 应低于火炮单体");
             Assert.Less(fwSingle, bowDps, "烟花炮对单 DPS 应低于弓箭");
             Assert.Less(fwSingle, musketDps, "烟花炮对单 DPS 应低于火枪");
-            Assert.Greater(fwGroup2, musketDps, "烟花炮命中 2 个目标时的总 DPS 应高于最强对单武器（火枪）");
-            Assert.Greater(fwGroup2, bowDps, "烟花炮对群总 DPS 应高于弓箭");
+            Assert.Less(fwGroup2, musketDps, "v5.3 穿透削减后：2 个目标总 DPS 37.2 略低于火枪 37.3（不再「2 个就超」）");
+            Assert.Greater(fwGroup2, bowDps, "2 个目标总 DPS 37.2 仍高于弓箭 31.7");
+            Assert.Greater(fwGroup3, musketDps, "v5.3：命中 3 个目标（22 + 19.8 + 17.82）总 DPS 53.0 高于最强对单武器（火枪 37.3）");
         }
 
         // ==================================================================
@@ -4639,7 +4661,8 @@ namespace EmberCorridor.Tests
         }
 
         // ==================================================================
-        // 73. 远程怪入场寻路：射手走进战区时遇到地面断口会跨跳过去，不会直接掉进空隙
+        // 73. 远程怪入场寻路 + 追击：射手走进战区时遇到地面断口会跨跳过去，不会直接掉进空隙；
+        //     入场后玩家在射程外 → 继续主动追击（v5.3）到停步距离
         // ==================================================================
         [UnityTest]
         public IEnumerator Shooter_WalkIn_CrossesGaps_InsteadOfFalling()
@@ -4657,29 +4680,32 @@ namespace EmberCorridor.Tests
             Assert.IsNotNull(right);
             float minY = Mathf.Min(left.transform.position.y, right.transform.position.y);
 
+            // v5.3：两名射手入场就位后，因玩家在射程外（且距离 > 停步距离 6.5）会继续追到玩家右侧约 6.5 格处
+            float stopX = 2f + Enemy.ShooterChaseStopDist;
             float t0 = Time.time;
-            while (Time.time - t0 < 8f)
+            while (Time.time - t0 < 18f)
             {
                 p.Health.Heal(100f);
                 if (left != null) minY = Mathf.Min(minY, left.transform.position.y);
                 if (right != null) minY = Mathf.Min(minY, right.transform.position.y);
-                bool leftDone = left == null || Mathf.Abs(left.transform.position.x - 18f) < 0.35f;
-                bool rightDone = right == null || Mathf.Abs(right.transform.position.x - 28f) < 0.35f;
+                bool leftDone = left == null || Mathf.Abs(left.transform.position.x - stopX) < 0.45f;
+                bool rightDone = right == null || Mathf.Abs(right.transform.position.x - stopX) < 0.45f;
                 if (leftDone && rightDone) break;
                 yield return null;
             }
 
             Assert.IsTrue(left != null && left.IsAlive, "向左入场的射手不应掉出平台");
             Assert.IsTrue(right != null && right.IsAlive, "向右入场的射手不应掉出平台");
-            Assert.Greater(minY, -0.3f, "入场过程中不应掉进断口（最低 y=" + minY.ToString("0.00") + "）");
-            Assert.Less(Mathf.Abs(left.transform.position.x - 18f), 0.5f, "向左的射手应跨过断口到达目标位置（实际 x=" + left.transform.position.x.ToString("0.00") + "）");
-            Assert.Less(Mathf.Abs(right.transform.position.x - 28f), 0.5f, "向右的射手应跨过断口到达目标位置（实际 x=" + right.transform.position.x.ToString("0.00") + "）");
+            Assert.Greater(minY, -0.3f, "入场 / 追击过程中不应掉进断口（最低 y=" + minY.ToString("0.00") + "）");
+            Assert.Less(Mathf.Abs(left.transform.position.x - stopX), 0.9f, "向左入场的射手跨过断口并追击到停步距离（实际 x=" + left.transform.position.x.ToString("0.00") + "）");
+            Assert.Less(Mathf.Abs(right.transform.position.x - stopX), 0.9f, "向右入场的射手跨过断口就位后折返追击到停步距离（实际 x=" + right.transform.position.x.ToString("0.00") + "）");
             Assert.Less(Mathf.Abs(left.transform.position.y - 0.58f), 0.25f, "射手应站在地面高度，而不是悬空 / 掉落");
             Assert.Less(Mathf.Abs(right.transform.position.y - 0.58f), 0.25f, "射手应站在地面高度，而不是悬空 / 掉落");
         }
 
         // ==================================================================
-        // 74. 远程怪寻路：目标点落在平台空隙里时停在边缘，不会在空隙左右两侧来回跳
+        // 74. 远程怪寻路：入场目标点落在平台空隙里时停在边缘，不会在空隙左右两侧来回跳；
+        //     随后（v5.3）玩家在射程外 → 主动追击玩家，只跨过一次断口到达停步距离
         // ==================================================================
         [UnityTest]
         public IEnumerator Shooter_WalkIn_TargetInsideGap_DoesNotPingPong()
@@ -4697,8 +4723,9 @@ namespace EmberCorridor.Tests
             int crossings = 0;
             bool lastRight = true;
             float minY = 99f;
+            float stopX = 2f + Enemy.ShooterChaseStopDist;
             float t0 = Time.time;
-            while (Time.time - t0 < 5f)
+            while (Time.time - t0 < 14f)
             {
                 p.Health.Heal(100f);
                 if (shooter == null || !shooter.IsAlive) break;
@@ -4706,13 +4733,15 @@ namespace EmberCorridor.Tests
                 minY = Mathf.Min(minY, shooter.transform.position.y);
                 bool right = x > 23.75f;
                 if (right != lastRight) { crossings++; lastRight = right; }
+                if (Mathf.Abs(x - stopX) < 0.45f) break;
                 yield return null;
             }
 
             Assert.IsTrue(shooter != null && shooter.IsAlive, "射手不应掉出平台");
             Assert.Greater(minY, -0.3f, "射手不应掉进空隙");
-            Assert.LessOrEqual(crossings, 1, "目标在空隙里时应停在边缘，不能在空隙两侧来回跳（跨越次数 " + crossings + "）");
-            Assert.Greater(shooter.transform.position.x, 25.4f, "应停在右侧平台边缘，而不是跳到对面再跳回来");
+            Assert.AreEqual(1, crossings, "入场目标在空隙里停在右缘 → 追击玩家时只跨过一次断口，不能来回跳（跨越次数 " + crossings + "）");
+            Assert.Less(Mathf.Abs(shooter.transform.position.x - stopX), 0.9f, "追击到玩家附近停步距离后停下（实际 x=" + shooter.transform.position.x.ToString("0.00") + "）");
+            Assert.Less(Mathf.Abs(shooter.transform.position.y - 0.58f), 0.25f, "应站在地面高度");
         }
 
         // ==================================================================
@@ -6547,6 +6576,8 @@ namespace EmberCorridor.Tests
             poisonTarget.Health.Init(1000f);
             poisonTarget.GetComponent<Rigidbody2D>().bodyType = RigidbodyType2D.Kinematic;
             poisonTarget.transform.position = new Vector3(14f, 0.6f, 0f);
+            MovePlayerAway(8f);   // v5.3：玩家站在射手 6 格内（不触发追击 / 不跑出毒云），并屏蔽反击
+            SetPrivateField(poisonTarget, "_shootTimer", 999f);
             yield return null;
             PoisonCloud c1 = PoisonCloud.Spawn(new Vector2(14f, 0.6f), 1f, true);
             yield return null;
@@ -6703,8 +6734,9 @@ namespace EmberCorridor.Tests
             Projectile.Launch(fw, origin, Vector2.right, false, 1f,
                 false, false, null, 1f, 1f, false, false, false, false, 1f, true);   // 倒数第二项路径范围 1.0，最后一项 = 连环爆
             yield return new WaitForSeconds(1.2f);
+            // v5.3：穿透削减只影响路径穿透伤害；终点爆炸 22 与连环爆二次爆炸（22 × 50% = 11）伤害不变
             float expected = 1000f - dmg - dmg * Projectile.FireworkSecondaryDamageMul;
-            Assert.AreEqual(expected, t1.Health.currentHp, 0.6f, "终点爆炸 22 + 二次爆炸 11 = 33 伤害");
+            Assert.AreEqual(expected, t1.Health.currentHp, 0.6f, "路径 22 + 二次爆炸 11 = 33 伤害（爆炸伤害不变）");
 
             // 对照：不开连环爆时只有终点爆炸 22
             Enemy.DestroyAll();
@@ -7486,6 +7518,177 @@ namespace EmberCorridor.Tests
             Assert.AreEqual(1.00f, LevelDatabase.Levels[6].bossDmgMul, 0.0001f);
             Assert.AreEqual(1.10f, LevelDatabase.Levels[13].bossDmgMul, 0.0001f);
             Assert.AreEqual(1.20f, LevelDatabase.Levels[20].bossDmgMul, 0.0001f);
+        }
+
+        // ==================================================================
+        // 113. v5.3 烟花炮穿透削减：每穿透 1 个敌人后续伤害 −10%，最低保留初始伤害 50%
+        //      （路径爆炸 / 终点爆炸 / 连环爆共用当前穿透倍率；第 1 个敌人 = 初始伤害 22，第 8 个起封底 11）
+        // ==================================================================
+        [UnityTest]
+        public IEnumerator Firework_PenetrationDecay_10PercentEach_Min50Percent()
+        {
+            // 纯公式：1 / 0.9 / 0.81 / 0.729 / … 到 0.5 封底
+            Assert.AreEqual(1.00f, Projectile.FireworkPenetrationMul(0), 0.0001f);
+            Assert.AreEqual(0.90f, Projectile.FireworkPenetrationMul(1), 0.0001f);
+            Assert.AreEqual(0.81f, Projectile.FireworkPenetrationMul(2), 0.0001f);
+            Assert.AreEqual(0.729f, Projectile.FireworkPenetrationMul(3), 0.0001f);
+            Assert.AreEqual(Mathf.Pow(0.9f, 6), Projectile.FireworkPenetrationMul(6), 0.0001f, "第 7 个目标仍是 ×0.9^6 ≈ 0.531");
+            Assert.AreEqual(0.50f, Projectile.FireworkPenetrationMul(7), 0.0001f, "第 8 个目标触及下限 50%");
+            Assert.AreEqual(0.50f, Projectile.FireworkPenetrationMul(20), 0.0001f, "再多穿透也保持 50% 下限");
+            Assert.AreEqual(22f * 0.9f, 22f * Projectile.FireworkPenetrationMul(1), 0.01f);
+
+            yield return Boot();
+            yield return StartCleanLevel(0);
+            Enemy.DestroyAll();
+            yield return null;
+
+            WeaponDef fw = WeaponDatabase.Guns[4];
+            float baseDmg = fw.damage * Projectile.FireworkDamageMul;   // 22
+            // 1-1 左侧连续地面 [-6, 22]：从 x=2.9 起每 2.6 格放 1 个射手（间距 2.6 − 碰撞半宽 0.41 = 2.19 > 路径爆炸半径 1.8，不会被邻位爆炸波及）
+            Vector2 origin = new Vector2(0.5f, 0.58f);
+
+            const int n = 8;
+            const float spacing = 2.6f;
+            Enemy[] line = new Enemy[n];
+            for (int i = 0; i < n; i++)
+            {
+                Enemy e = Enemy.Spawn(EnemyKind.Shooter, new Vector2(2.9f + i * spacing, 0f));
+                e.Health.Init(500f);
+                Rigidbody2D rb = e.GetComponent<Rigidbody2D>();
+                rb.bodyType = RigidbodyType2D.Kinematic;
+                rb.constraints = RigidbodyConstraints2D.FreezeAll;   // 冻结位置：不追击、不移动
+                rb.SetVelocity(Vector2.zero);
+                SetPrivateField(e, "_shootTimer", 999f);   // 防止射手反击干扰测试
+                line[i] = e;
+            }
+            yield return null;
+
+            Projectile.Launch(fw, origin, Vector2.right, false, 1f,
+                false, false, null, 1f, 1f, false, false, false, false);
+            yield return new WaitForSeconds(1.8f);
+
+            for (int i = 0; i < n; i++)
+            {
+                float expectDmg = baseDmg * Projectile.FireworkPenetrationMul(i);
+                Assert.AreEqual(500f - expectDmg, line[i].Health.currentHp, 0.25f,
+                    "第 " + (i + 1) + " 个被穿透的敌人应受 " + expectDmg.ToString("0.00") + " 伤害");
+            }
+            Assert.AreEqual(11f, baseDmg * Projectile.FireworkPenetrationMul(n - 1), 0.001f, "第 8 个敌人封底 11 = 初始 22 的 50%");
+        }
+
+        // ==================================================================
+        // 114. v5.3 射手追击：射程内没有玩家时主动向玩家推进（不再刷新后站桩不动），
+        //      追到约 6.5 格停步距离后停下开火；玩家再次跑远则继续追
+        // ==================================================================
+        [UnityTest]
+        public IEnumerator Shooter_ChasesPlayerWhenOutOfRange_ThenStopsAndFires()
+        {
+            yield return Boot();
+            yield return StartCleanLevel(0);
+            PlayerController p = PlayerController.Instance;
+            MovePlayerAway(2f);
+            yield return null;
+
+            Enemy shooter = Enemy.Spawn(EnemyKind.Shooter, new Vector2(20f, 0f));
+            yield return null;
+            Assert.Greater(Mathf.Abs(shooter.transform.position.x - p.transform.position.x), Enemy.ShooterRangeX,
+                "初始距离 18 格 > 射手射程 11 格");
+
+            // 1) 射程外：不应原地停下等玩家，也不应立即开火
+            float t0 = Time.time;
+            while (Time.time - t0 < 0.9f) { p.Health.Heal(100f); yield return null; }
+            Assert.Less(shooter.transform.position.x, 20f - 1.2f, "射程外的射手应主动朝玩家方向移动");
+            Assert.AreEqual(0, Object.FindObjectsOfType<Projectile>().Length, "还在射程外时不应开火");
+
+            // 2) 一路追到离玩家约 6.5 格（仍在 11 格射程内）停下
+            t0 = Time.time;
+            while (Time.time - t0 < 9f)
+            {
+                p.Health.Heal(100f);
+                if (Mathf.Abs(shooter.transform.position.x - (p.transform.position.x + Enemy.ShooterChaseStopDist)) < 0.35f) break;
+                yield return null;
+            }
+            float stopX = shooter.transform.position.x;
+            Assert.Less(Mathf.Abs(stopX - (2f + Enemy.ShooterChaseStopDist)), 0.7f,
+                "射手应追到离玩家约 6.5 格处停下（实际 x=" + stopX.ToString("0.00") + "）");
+            Assert.IsTrue(shooter.IsAlive && shooter.transform.position.y > -0.3f, "追击过程中不应掉出平台");
+
+            // 停在附近后保持站位并开始攻击玩家
+            yield return new WaitForSeconds(0.3f);
+            Assert.Less(Mathf.Abs(shooter.transform.position.x - stopX), 0.35f, "进入射程后应就近停下，不再继续贴近");
+            p.Health.Init(100f);
+            bool hit = false;
+            t0 = Time.time;
+            while (Time.time - t0 < 4f)
+            {
+                if (p.Health.currentHp < 99.5f) { hit = true; break; }
+                yield return null;
+            }
+            Assert.IsTrue(hit, "追到射程内停下后应向玩家开火并命中");
+            Assert.Less(Mathf.Abs(shooter.transform.position.x - stopX), 0.35f, "开火期间保持停步位置");
+
+            // 3) 玩家再次跑远（到射程外）→ 射手继续追到新的停步位置
+            MovePlayerAway(-2f);
+            yield return null;
+            t0 = Time.time;
+            while (Time.time - t0 < 7f)
+            {
+                p.Health.Heal(100f);
+                if (Mathf.Abs(shooter.transform.position.x - (-2f + Enemy.ShooterChaseStopDist)) < 0.35f) break;
+                yield return null;
+            }
+            Assert.Less(Mathf.Abs(shooter.transform.position.x - (-2f + Enemy.ShooterChaseStopDist)), 0.7f,
+                "玩家跑远后射手应继续追击到新的停步位置（实际 x=" + shooter.transform.position.x.ToString("0.00") + "）");
+        }
+
+        // ==================================================================
+        // 115. v5.3 可破坏高台：玩家站在高台顶面时，该高台不再阻挡远程怪物的攻击（子弹可穿过高台命中台上玩家）；
+        //      玩家不在台上时高台仍作为掩体挡弹（测试 103）
+        // ==================================================================
+        [UnityTest]
+        public IEnumerator BreakablePlatform_DoesNotBlockRangedAttacks_WhenPlayerStandsOnTop()
+        {
+            yield return Boot();
+            yield return StartCleanLevel(0);
+            PlayerController p = PlayerController.Instance;
+            LevelDef def = _gm.Level.Def;
+
+            // 1-1 的可破坏高台：x=18.5，顶面 4.4，宽 4
+            PlatformSpec high = null;
+            foreach (PlatformSpec pl in def.platforms) if (pl.breakable) { high = pl; break; }
+            Assert.IsNotNull(high, "1-1 应有 1 块可破坏高台");
+            float topY = high.y + high.height * 0.5f;
+
+            // 玩家站上高台顶面
+            p.transform.position = new Vector3(high.x, topY + PlayerController.Height * 0.5f + 0.03f, 0f);
+            p.GetComponent<Rigidbody2D>().SetVelocity(Vector2.zero);
+            yield return new WaitForSeconds(0.35f);
+            Assert.IsTrue(p.IsGrounded, "玩家应站稳在高台顶面");
+            Assert.IsTrue(p.OnElevatedPlatform, "站在可破坏高台上应处于高地平台状态");
+
+            // 高台正下方的地面射手（同一 x，垂直差 ≈ 4.4 < 5.0 垂直射程）：修改前会被高台挡住子弹 / 视线
+            Enemy shooter = Enemy.Spawn(EnemyKind.Shooter, new Vector2(high.x, 0f));
+            yield return null;
+            Assert.IsNotNull(shooter);
+            p.Health.Init(100f);
+            float hp0 = p.Health.currentHp;
+
+            bool hit = false;
+            float t0 = Time.time;
+            while (Time.time - t0 < 5f)
+            {
+                if (p.Health.currentHp < hp0 - 0.5f) { hit = true; break; }
+                yield return null;
+            }
+            Assert.IsTrue(hit, "玩家站在可破坏高台顶面时，远程怪物的攻击不应再被高台阻挡（应能被命中）");
+            float expectDmg = Enemy.ShooterBulletDamage * def.enemyDmgMul;
+            Assert.AreEqual(hp0 - expectDmg, p.Health.currentHp, 0.6f, "命中伤害应为射手子弹 12 × 1-1 伤害倍率 0.85 = 10.2");
+
+            // 敌方子弹穿过高台不会损坏高台（只有玩家子弹会累计破坏度）
+            BreakablePlatform bp = null;
+            foreach (BreakablePlatform b in BreakablePlatform.All) if (Mathf.Abs(b.transform.position.x - high.x) < 0.2f) bp = b;
+            Assert.IsNotNull(bp, "高台仍应存在");
+            Assert.AreEqual(BreakablePlatform.DefaultMaxHp, bp.hp, 0.001f, "敌方子弹穿过高台不会破坏高台");
         }
 
     }
