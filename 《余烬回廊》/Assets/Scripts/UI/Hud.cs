@@ -286,7 +286,7 @@ namespace EmberCorridor
         {
             switch (id)
             {
-                case "bow": return "高速单体 · 适合补刀与清理冲锋兵";
+                case "bow": return "无限弹药无需装填 · 满级后可穿透索敌";
                 case "musket": return "攻速与伤害均衡 · 稳定的默认选择";
                 case "cannon": return "高伤单体 + 小范围溅射";
                 case "bomb": return "抛物线投掷 · 落地大范围爆炸";
@@ -381,7 +381,8 @@ namespace EmberCorridor
                 Label(new Rect(r.x + r.width - 150f, r.y + 3f, 136f, 18f), badge, 12,
                     !unlocked ? new Color(0.72f, 0.52f, 0.40f, 1f) : (chosen ? ColGold : ColDim), TextAnchor.MiddleRight);
                 string stat = "伤害 " + def.damage.ToString("0.##") + "  ·  间隔 " + def.fireInterval.ToString("0.00") + "s"
-                            + "  ·  弹匣 " + def.magSize + "  ·  装填 " + def.reloadTime.ToString("0.00") + "s/整匣";
+                            + (def.noReload ? "  ·  无限弹药（无装填）"
+                                : "  ·  弹匣 " + def.magSize + "  ·  装填 " + def.reloadTime.ToString("0.00") + "s/整匣");
                 if (unlocked) stat += "  ·  Lv" + meta.WeaponLevel(i) + "（×" + meta.WeaponDamageMultiplier(i).ToString("0.00") + "）";
                 Label(new Rect(r.x + 16f, r.y + 21f, r.width - 32f, 16f), stat, 11, ColGoldLight);
                 Label(new Rect(r.x + 16f, r.y + 37f, r.width - 32f, 16f),
@@ -2046,7 +2047,13 @@ namespace EmberCorridor
                     int mag = Mathf.Max(1, w.MaxAmmo);
                     float barX = r.x + 6f;
                     float barW = gunW - 12f;
-                    if (w.IsReloading)
+                    if (w.Def.noReload)
+                    {
+                        // v5.7：无限弹药 / 无需装填（弓箭）——显示满条与 ∞ 提示，不画弹匣格
+                        Box(new Rect(barX, r.y + 30f, barW, 10f), active ? ColGold : new Color(0.80f, 0.68f, 0.50f, 1f));
+                        Label(new Rect(r.x + 4f, r.y + 40f, gunW - 8f, 12f), "∞ 无限弹药（无装填）", 10, ColDim, TextAnchor.MiddleCenter);
+                    }
+                    else if (w.IsReloading)
                     {
                         Box(new Rect(barX, r.y + 30f, barW, 10f), new Color(0.14f, 0.17f, 0.22f, 1f));
                         Box(new Rect(barX, r.y + 30f, barW * w.ReloadProgress, 10f), active ? ColGold : new Color(0.70f, 0.60f, 0.45f, 1f));

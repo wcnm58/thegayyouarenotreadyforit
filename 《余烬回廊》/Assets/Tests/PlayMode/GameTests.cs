@@ -4498,6 +4498,7 @@ namespace EmberCorridor.Tests
 
         private static float SustainedDps(WeaponDef w, float perHit)
         {
+            if (w.noReload) return perHit / w.fireInterval;   // v5.7：无限弹药 / 无需装填，只受射击间隔限制
             float cycle = (w.magSize - 1) * w.fireInterval + w.reloadTime;   // 打空后补满整匣 = 整匣装填时间
             return w.magSize * perHit / cycle;
         }
@@ -4528,10 +4529,12 @@ namespace EmberCorridor.Tests
 
             Assert.Less(fwSingle, bombDps, "烟花炮对单 DPS 应低于对单武器（炸药）");
             Assert.Less(fwSingle, cannonDps, "烟花炮对单 DPS 应低于火炮单体");
-            Assert.Less(fwSingle, bowDps, "烟花炮对单 DPS 应低于弓箭");
             Assert.Less(fwSingle, musketDps, "烟花炮对单 DPS 应低于火枪");
+            // v5.7：弓箭取消装填、射击间隔 0.5s → 基础单箭持续 DPS = 6 / 0.5 = 12，低于烟花炮单发 19.6
+            Assert.AreEqual(12f, bowDps, 0.01f, "v5.7：弓箭基础持续 DPS = 6 / 0.50 = 12（无限弹药无装填）");
+            Assert.Greater(fwSingle, bowDps, "v5.7 弓箭改为 0.5s 间隔后，烟花炮对单 DPS（19.6）高于弓箭基础单箭（12）");
             Assert.Less(fwGroup2, musketDps, "v5.3 穿透削减后：2 个目标总 DPS 37.2 略低于火枪 37.3（不再「2 个就超」）");
-            Assert.Greater(fwGroup2, bowDps, "2 个目标总 DPS 37.2 仍高于弓箭 31.7");
+            Assert.Greater(fwGroup2, bowDps, "2 个目标总 DPS 37.2 高于弓箭基础单箭（12）");
             Assert.Greater(fwGroup3, musketDps, "v5.3：命中 3 个目标（22 + 19.8 + 17.82）总 DPS 53.0 高于最强对单武器（火枪 37.3）");
         }
 
@@ -6316,8 +6319,15 @@ namespace EmberCorridor.Tests
         {
             foreach (WeaponDef def in WeaponDatabase.Guns)
             {
-                Assert.Greater(def.reloadTime, 0f, def.id + " 整匣装填时间应为正");
                 Assert.Greater(def.magSize, 0, def.id + " 弹匣应为正");
+                if (def.noReload)
+                {
+                    // v5.7：弓箭取消装填时间限制（无限弹药、无需装填），不参与装填时长公式校验
+                    Assert.AreEqual("bow", def.id, "当前版本仅弓箭为无限弹药 / 无装填");
+                    Assert.AreEqual(0f, def.reloadTime, 0.0001f, "无装填武器不设整匣装填时间");
+                    continue;
+                }
+                Assert.Greater(def.reloadTime, 0f, def.id + " 整匣装填时间应为正");
 
                 // 已用 1..满弹匣：装填时长严格递增，满弹匣（打空补满）= reloadTime
                 float prev = 0f;
@@ -7295,34 +7305,61 @@ namespace EmberCorridor.Tests
             Assert.AreEqual(1, def.hazards.Count, "1-1 应有 1 处荆棘丛（危险区）");
             HazardSpec spec = def.hazards[0];
             Assert.AreEqual(1, HazardZone.All.Count, "场景应生成 1 个危险区");
+            Assert.AreEqual(2.0f, HazardZone.FirstTickDelay, 0.0001f, "v5.7：进入危险区后首次出伤延迟 2 秒");
+            Assert.AreEqual(0.8f, HazardZone.TickInterval, 0.0001f, "v5.7：首次出伤后每次出伤间隔 0.8 秒");
             PlayerController p = PlayerController.Instance;
             Rigidbody2D prb = p.GetComponent<Rigidbody2D>();
             p.Health.Init(100f);
             p.transform.position = new Vector3(spec.x, PlayerController.Height * 0.5f + 0.03f, 0f);
             prb.SetVelocity(Vector2.zero);
-            yield return new WaitForSeconds(1.15f);
-            float hpInside = p.Health.currentHp;
-            Assert.Less(hpInside, 95f, "站在危险区里应持续掉血（实际剩余 " + hpInside.ToString("0.0") + "）");
-            Assert.Greater(hpInside, 55f, "危险区伤害是持续扣血而不是瞬秒（实际剩余 " + hpInside.ToString("0.0") + "）");
+            float enterTime = Time.time;
 
-            // 离开危险区（到左侧安全地面 x=42，避开 46–49.5 缺口）后不再掉血
+            // 首次出伤：进入后 2 秒才出第一下（1.5 秒内不应掉血）
+            yield return new WaitForSeconds(1.5f);
+            Assert.AreEqual(100f, p.Health.currentHp, 0.01f, "进入危险区后 1.5 秒内不应出伤（首次出伤 2 秒）");
+            float hit1Time = -1f, hit2Time = -1f;
+            float tLoop = Time.time;
+            while (Time.time - tLoop < 1.2f && p.Health.currentHp >= 99.99f) yield return null;
+            hit1Time = Time.time;
+            Assert.Less(p.Health.currentHp, 99.99f, "进入 2 秒后应首次出伤");
+            Assert.AreEqual(100f - HazardZone.PlayerDamage, p.Health.currentHp, 0.05f, "首次出伤 12 点（100 → 88）");
+            Assert.Greater(hit1Time - enterTime, 1.9f, "首次出伤时刻应在进入后约 2 秒（实际 " + (hit1Time - enterTime).ToString("0.00") + " 秒）");
+            Assert.Less(hit1Time - enterTime, 2.3f, "首次出伤时刻不应晚于 2.3 秒");
+
+            // 第二次出伤：首次后 0.8 秒（0.4 秒内不应出伤；0.8 秒后掉到 76）
+            yield return new WaitForSeconds(0.4f);
+            Assert.AreEqual(100f - HazardZone.PlayerDamage, p.Health.currentHp, 0.05f, "首次出伤后 0.4 秒内不应再次出伤（间隔 0.8 秒）");
+            float hp1 = p.Health.currentHp;
+            tLoop = Time.time;
+            while (Time.time - tLoop < 1.0f && p.Health.currentHp >= hp1 - 0.01f) yield return null;
+            hit2Time = Time.time;
+            Assert.AreEqual(100f - HazardZone.PlayerDamage * 2f, p.Health.currentHp, 0.05f, "第二次出伤再扣 12（88 → 76）");
+            float interval = hit2Time - hit1Time;
+            Assert.Greater(interval, 0.72f, "两次出伤间隔应约 0.8 秒（实际 " + interval.ToString("0.00") + " 秒）");
+            Assert.Less(interval, 1.0f, "两次出伤间隔不应超过 1.0 秒（实际 " + interval.ToString("0.00") + " 秒）");
+
+            // 离开危险区（到左侧安全地面 x=42，避开 46–49.5 缺口）后不再掉血；再次进入重新按 2 秒计算首次出伤
             p.transform.position = new Vector3(spec.x - 12f, PlayerController.Height * 0.5f + 0.03f, 0f);
             prb.SetVelocity(Vector2.zero);
-            yield return new WaitForSeconds(0.2f);
+            yield return new WaitForSeconds(1.4f);
             float hpLeft = p.Health.currentHp;
-            yield return new WaitForSeconds(0.8f);
-            Assert.AreEqual(hpLeft, p.Health.currentHp, 0.05f, "离开危险区后不再掉血");
+            yield return new WaitForSeconds(0.9f);
+            Assert.AreEqual(hpLeft, p.Health.currentHp, 0.05f, "离开危险区后不再掉血（也不会带入上次计时）");
 
-            // 敌人站在危险区里持续掉血 → 被地形杀（冰冻定住避免它自己走出危险区）
+            // 敌人站在危险区里：同样进入后 2 秒首次出伤、之后每 0.8 秒出伤 → 被地形杀（冰冻定住避免它走出危险区）
             Enemy victim = Enemy.Spawn(EnemyKind.Rusher, new Vector2(spec.x, 0f));
             yield return null;
-            victim.ApplyFreeze(5f);
+            victim.ApplyFreeze(8f);
             float hp0 = victim.Health.currentHp;
-            yield return new WaitForSeconds(0.65f);
-            Assert.Less(victim.Health.currentHp, hp0 - 5f, "敌人进入危险区应持续掉血");
-            float deadline = Time.time + 3f;
+            yield return new WaitForSeconds(1.4f);
+            Assert.IsTrue(victim != null && victim.IsAlive && Mathf.Abs(victim.Health.currentHp - hp0) < 0.05f,
+                "敌人进入危险区 1.4 秒内不应出伤（首次出伤同样 2 秒）");
+            float tV = Time.time;
+            while (victim != null && victim.IsAlive && Mathf.Abs(victim.Health.currentHp - hp0) < 0.05f && Time.time - tV < 1.5f) yield return null;
+            Assert.IsTrue(victim != null && victim.Health.currentHp < hp0 - 5f, "敌人进入约 2 秒后应首次出伤（扣 16）");
+            float deadline = Time.time + 6f;
             while (victim != null && victim.IsAlive && Time.time < deadline) yield return null;
-            Assert.IsTrue(victim == null || !victim.IsAlive, "敌人留在危险区里应被慢慢烧死（可作地形杀）");
+            Assert.IsTrue(victim == null || !victim.IsAlive, "敌人留在危险区里应被慢慢烧死（首次 2 秒 + 每 0.8 秒 16 点，可作地形杀）");
         }
 
         // ==================================================================
@@ -8179,6 +8216,20 @@ namespace EmberCorridor.Tests
             yield return null;
             SetPrivateField(shooter, "_aimDir", Vector2.right);
             fireGun.Invoke(shooter, new object[] { bow, aimPoint });
+            // v5.7：3 支箭都带索敌；本测试只验证主箭穿透序列，停用两支额外箭矢避免它们拐弯进来干扰精确伤害断言
+            Projectile[] shots3 = Object.FindObjectsOfType<Projectile>();
+            Assert.AreEqual(3, shots3.Length, "满级弓箭每次射击应生成 3 支箭");
+            Projectile mainArrow3 = null;
+            float bestMidAng = 999f;
+            for (int i = 0; i < shots3.Length; i++)
+            {
+                Vector2 v = (Vector2)velField.GetValue(shots3[i]);
+                float a = Mathf.Abs(Mathf.Atan2(v.y, v.x) * Mathf.Rad2Deg);
+                if (a < bestMidAng) { bestMidAng = a; mainArrow3 = shots3[i]; }
+            }
+            Assert.IsTrue(mainArrow3 != null && mainArrow3.IsInfinitePierce && mainArrow3.FirstHitDamageMul > 1.4f, "应取到中间主箭");
+            foreach (Projectile sp in shots3)
+                if (sp != mainArrow3) { sp.gameObject.SetActive(false); Object.Destroy(sp.gameObject); }
             yield return new WaitForSeconds(0.8f);
             Assert.AreEqual(500f - expectBowDmg * 1.5f, line[0].Health.currentHp, 0.05f,
                 "主箭命中首个目标 150% 伤害 = 9.24 × 1.5 = 13.86");
@@ -8205,24 +8256,207 @@ namespace EmberCorridor.Tests
                 float a = Mathf.Atan2(v.y, v.x) * Mathf.Rad2Deg;
                 if (a > upAng) { upAng = a; upArrow = shots2[i]; }
             }
-            Assert.IsTrue(upArrow != null && upArrow.IsInfinitePierce, "应能取到上方额外箭矢");
+            Assert.IsTrue(upArrow != null && upArrow.IsInfinitePierce && upArrow.IsBowHoming, "应能取到上方额外箭矢（同样无限穿透 + 索敌）");
             Vector2 uDir = new Vector2(Mathf.Cos(upAng * Mathf.Deg2Rad), Mathf.Sin(upAng * Mathf.Deg2Rad));
+            // 只保留这支上斜箭（其余两支停用并销毁），沿它的初始方向排布靶子，索敌保持直飞
+            foreach (Projectile sp in shots2)
+                if (sp != upArrow) { sp.gameObject.SetActive(false); Object.Destroy(sp.gameObject); }
+            yield return null;
             Vector2 uOrigin = upArrow.transform.position;
             Enemy[] trail = new Enemy[3];
             for (int i = 0; i < 3; i++)
             {
                 Vector2 pt = uOrigin + uDir * (3.0f + i * 2.4f);
-                Enemy e = Enemy.Spawn(EnemyKind.Flyer, new Vector2(pt.x, pt.y - 0.39f));
-                e.Health.Init(500f);
-                Rigidbody2D rb = e.GetComponent<Rigidbody2D>();
-                rb.bodyType = RigidbodyType2D.Kinematic; rb.constraints = RigidbodyConstraints2D.FreezeAll;
-                SetPrivateField(e, "_shootTimer", 999f);
-                trail[i] = e;
+                trail[i] = SpawnFrozenFlyerAt(pt, 500f);
             }
-            yield return new WaitForSeconds(0.8f);
+            yield return new WaitForSeconds(0.9f);
             for (int i = 0; i < 3; i++)
                 Assert.AreEqual(500f - expectBowDmg, trail[i].Health.currentHp, 0.05f,
                     "额外箭矢也应无限穿透：第 " + (i + 1) + " 个目标吃普通 100% 伤害（不是 150%）");
+        }
+
+
+        /// <summary>测试辅助：在指定中心点放一只冻结（不移动 / 不开火）的飞行怪当靶子。</summary>
+        private static Enemy SpawnFrozenFlyerAt(Vector2 center, float hp)
+        {
+            Enemy e = Enemy.Spawn(EnemyKind.Flyer, new Vector2(center.x, center.y - 0.39f));
+            e.Health.Init(hp);
+            Rigidbody2D rb = e.GetComponent<Rigidbody2D>();
+            rb.bodyType = RigidbodyType2D.Kinematic;
+            rb.constraints = RigidbodyConstraints2D.FreezeAll;
+            rb.SetVelocity(Vector2.zero);
+            e.transform.position = new Vector3(center.x, center.y, 0f);
+            SetPrivateField(e, "_shootTimer", 999f);
+            return e;
+        }
+
+        // ==================================================================
+        // 122. v5.7 弓箭：取消装填时间限制（无限弹药、无需装填），弹药充足时发射间隔 0.50 秒
+        //      —— 只受冷却限制：开火后 0.49 秒不能开火、0.50 秒可再次开火；弹匣不减少、永不进入装填
+        // ==================================================================
+        [Test]
+        public void Bow_NoReload_InfiniteAmmo_FireInterval05()
+        {
+            WeaponDef bow = WeaponDatabase.ById("bow");
+            Assert.AreEqual(0.50f, bow.fireInterval, 0.0001f, "v5.7：弓箭发射间隔改为 0.50 秒（原 0.15 秒）");
+            Assert.IsTrue(bow.noReload, "v5.7：弓箭取消装填时间限制（无限弹药 / 无需装填）");
+            Assert.AreEqual(0f, bow.reloadTime, 0.0001f, "弓箭不再有整匣装填时间");
+
+            WeaponRuntime w = new WeaponRuntime(bow);
+            Assert.IsTrue(w.NoReload, "运行时识别为无限弹药武器");
+            Assert.AreEqual(w.MaxAmmo, w.Ammo, "开局满弹");
+            Assert.IsTrue(w.TryFire(), "第一发可开火");
+            Assert.AreEqual(w.MaxAmmo, w.Ammo, "无限弹药：开火不消耗弹匣");
+            Assert.IsFalse(w.IsReloading, "开火后不进入装填");
+            Assert.IsFalse(w.CanFire, "0.50 秒冷却中不能连发");
+            Assert.IsFalse(w.TryFire(), "冷却中开火失败");
+            w.Tick(0.49f);
+            Assert.IsFalse(w.CanFire, "0.49 秒时冷却尚未结束（发射间隔 0.50 秒）");
+            w.Tick(0.011f);
+            Assert.IsTrue(w.CanFire, "0.50 秒后冷却结束可再次开火");
+            Assert.IsTrue(w.TryFire());
+            Assert.IsFalse(w.IsReloading, "连续开火也不会进入装填");
+
+            // 连续打 40 发（超过旧弹匣 12 发）：始终不装填、弹匣始终满值，射速只受 0.50 秒间隔限制
+            int shots = 2;
+            for (int i = 0; i < 40; i++)
+            {
+                w.Tick(0.499f);
+                Assert.IsFalse(w.CanFire, "0.499 秒时仍应冷却中（第 " + (i + 3) + " 发前）");
+                w.Tick(0.002f);
+                Assert.IsTrue(w.TryFire(), "冷却 0.50 秒后应可开火（第 " + (i + 3) + " 发）");
+                Assert.AreEqual(w.MaxAmmo, w.Ammo, "无限弹药：弹匣始终满值");
+                Assert.IsFalse(w.IsReloading, "不进入装填");
+                shots++;
+            }
+            Assert.Greater(shots, bow.magSize * 3, "可连续射出远超旧弹匣 12 发的数量而无需装填");
+            w.ForceReload();
+            Assert.IsFalse(w.IsReloading, "手动装填（R）对无限弹药武器无效");
+
+            // 基础对单持续 DPS = 6 / 0.50 = 12（旧版 6×12 / (11×0.15+0.62) ≈ 31.7）
+            Assert.AreEqual(12f, SustainedDps(bow, bow.damage), 0.01f, "v5.7 弓箭基础持续 DPS = 6 / 0.50 = 12");
+        }
+
+        // ==================================================================
+        // 123. v5.7 弓箭满级被动「索敌」：未命中过敌人的箭在屏幕内拐弯追踪；
+        //      优先追踪离初始弹道最近（夹角最小）的敌人；与初始弹道夹角最多 90°，超出按 90° 方向直线飞出屏幕；
+        //      已命中过敌人或飞出屏幕后的箭不再追踪
+        // ==================================================================
+        [UnityTest]
+        public IEnumerator Bow_Homing_CurvesToNearestLineEnemy_Respects90Limit_AndStopsOffscreen()
+        {
+            yield return Boot();
+            yield return StartCleanLevel(0);
+            PlayerController p = PlayerController.Instance;
+            MovePlayerAway(8f);
+            yield return null;
+            yield return null;
+            CameraFollow.Instance.SnapToTarget();
+            yield return null;
+            Enemy.DestroyAll();
+            yield return null;
+            foreach (Projectile old in Object.FindObjectsOfType<Projectile>()) Object.Destroy(old.gameObject);
+            yield return null;
+
+            WeaponDef bow = WeaponDatabase.Guns[0];
+            FieldInfo velField = typeof(Projectile).GetField("_velocity", BindingFlags.Instance | BindingFlags.NonPublic);
+            Assert.IsNotNull(velField, "应能读取弹体速度 _velocity");
+            Assert.AreEqual(90f, Projectile.BowHomingMaxTurnDeg, 0.0001f, "索敌弹道与初始弹道最大夹角 90°");
+            Assert.Greater(Projectile.BowHomingTurnRate, 0f, "索敌应有正向转向速度（弧线拐弯）");
+            Camera cam = Camera.main;
+            float halfW = cam.orthographicSize * Mathf.Max(0.1f, cam.aspect);
+            float viewRight = cam.transform.position.x + halfW;
+
+            System.Func<Vector2, Vector2, Projectile> LaunchHoming = (origin, dir) =>
+                Projectile.Launch(bow, origin, dir, false, 1f,
+                    false, false, null, 1f, 1f, false, false, false, false, 1f, false,
+                    true, 1.5f, true);
+
+            // ---- a) 初始弹道（水平向右）上无敌人、上方有敌人 → 箭矢拐弯向上命中（弧线索敌）----
+            Vector2 o1 = new Vector2(8f, 1.6f);
+            Enemy above = SpawnFrozenFlyerAt(new Vector2(13.5f, 3.4f), 500f);   // 与初始弹道夹角约 18° < 90°
+            yield return null;
+            Projectile a = LaunchHoming(o1, Vector2.right);
+            Assert.IsTrue(a != null && a.IsBowHoming, "索敌箭应带索敌标记");
+            float maxTurnZ = 0f;
+            float t0 = Time.time;
+            while (a != null && Time.time - t0 < 0.8f)
+            {
+                float z = a.transform.eulerAngles.z;
+                if (z > 180f) z -= 360f;
+                maxTurnZ = Mathf.Max(maxTurnZ, Mathf.Abs(z));
+                p.Health.Heal(100f);
+                yield return null;
+            }
+            Assert.Greater(maxTurnZ, 3f, "箭矢应拐弯（弹体朝向偏离初始弹道，实际最大 " + maxTurnZ.ToString("0.0") + "°）");
+            Assert.LessOrEqual(maxTurnZ, 90.01f, "拐弯角度不应超过 90°");
+            Assert.AreEqual(500f - bow.damage * 1.5f, above.Health.currentHp, 0.05f, "拐弯命中首个目标按 150% 伤害结算（6 × 1.5 = 9）");
+            if (a != null) Object.Destroy(a.gameObject);
+
+            // ---- b) 只有身后敌（夹角 > 90°）：按 90° 边界方向直线飞出屏幕，不命中身后敌人 ----
+            Enemy.DestroyAll();
+            yield return null;
+            Vector2 o2 = new Vector2(8f, 1.6f);   // 靠左一些：留出转向所需屏幕空间，避免刚转到 90° 就出屏
+            Enemy behind = SpawnFrozenFlyerAt(new Vector2(4f, 4.5f), 500f);   // 朝左上方 ≈ 144° > 90°
+            yield return null;
+            Projectile b = LaunchHoming(o2, Vector2.right);
+            float maxZb = 0f;
+            t0 = Time.time;
+            while (b != null && Time.time - t0 < 1.2f)
+            {
+                float z = b.transform.eulerAngles.z;
+                if (z > 180f) z -= 360f;
+                maxZb = Mathf.Max(maxZb, z);
+                yield return null;
+            }
+            Assert.Greater(maxZb, 80f, "超出 90° 的追踪需求应按 90° 弹道边界飞行（实际最大偏转 " + maxZb.ToString("0.0") + "°）");
+            Assert.LessOrEqual(maxZb, 90.5f, "弹道偏转不应超过 90°");
+            Assert.AreEqual(500f, behind.Health.currentHp, 0.05f, "超出 90° 弹道限制的身后敌人不会被追踪命中");
+            Assert.IsTrue(b == null, "箭矢沿 90° 方向飞出屏幕后按寿命结束");
+
+            // ---- c) 目标优先级：离初始弹道最近（夹角最小）的敌人优先，即使另一个更近 ----
+            Enemy.DestroyAll();
+            yield return null;
+            Vector2 o3 = new Vector2(8f, 1.6f);
+            Enemy nearLineFar = SpawnFrozenFlyerAt(new Vector2(13.5f, 3.2f), 500f);   // 夹角 ≈ 16°，距离 ≈ 5.7
+            Enemy farLineClose = SpawnFrozenFlyerAt(new Vector2(9.8f, 4.2f), 500f);   // 夹角 ≈ 55°，距离 ≈ 3.2（更近但更偏）
+            yield return null;
+            Projectile c = LaunchHoming(o3, Vector2.right);
+            yield return new WaitForSeconds(0.8f);
+            Assert.AreEqual(500f - bow.damage * 1.5f, nearLineFar.Health.currentHp, 0.05f,
+                "应优先追踪离初始弹道更近（夹角最小）的敌人，即使它更远");
+            Assert.AreEqual(500f, farLineClose.Health.currentHp, 0.05f, "夹角更大的较近敌人不会被优先选中");
+            if (c != null) Object.Destroy(c.gameObject);
+
+            // ---- d) 飞出屏幕外的箭不能再追踪敌人（保持原方向直飞）----
+            Enemy.DestroyAll();
+            yield return null;
+            Vector2 o4 = new Vector2(8f, 1.6f);
+            Projectile d = LaunchHoming(o4, Vector2.right);
+            float tWait = Time.time;
+            while (d != null && d.transform.position.x < viewRight + 0.6f && Time.time - tWait < 0.95f) yield return null;
+            Assert.IsTrue(d != null, "箭矢应在飞出屏幕前仍存活");
+            Assert.IsTrue(d.IsBowHomingStopped, "飞出屏幕后应标记索敌停止");
+            float yOff = d.transform.position.y;
+            // 屏幕内放一个在箭矢斜上方（若还能追踪会拐弯）的敌人
+            Enemy bait = SpawnFrozenFlyerAt(new Vector2(viewRight - 4f, yOff + 3f), 500f);
+            yield return new WaitForSeconds(0.18f);
+            Assert.IsTrue(d != null, "出屏后短时间内仍在飞");
+            Assert.AreEqual(yOff, d.transform.position.y, 0.03f, "飞出屏幕后的箭不再拐弯追踪（保持水平直飞）");
+            Assert.AreEqual(500f, bait.Health.currentHp, 0.05f, "飞出屏幕后的箭不会命中场上敌人");
+            if (d != null) Object.Destroy(d.gameObject);
+
+            // ---- e) 已命中过敌人的箭不再索敌（继续按当前方向直飞穿透）----
+            Enemy.DestroyAll();
+            yield return null;
+            Vector2 o5 = new Vector2(8f, 1.6f);
+            Enemy firstHit = SpawnFrozenFlyerAt(new Vector2(11f, 1.6f), 500f);      // 初始弹道上
+            Enemy offLine = SpawnFrozenFlyerAt(new Vector2(14f, 4.6f), 500f);       // 命中后若继续索敌会拐上去打它
+            yield return null;
+            Projectile eArrow = LaunchHoming(o5, Vector2.right);
+            yield return new WaitForSeconds(0.8f);
+            Assert.AreEqual(500f - bow.damage * 1.5f, firstHit.Health.currentHp, 0.05f, "初始弹道上的首个目标吃 150% 伤害");
+            Assert.AreEqual(500f, offLine.Health.currentHp, 0.05f, "已命中过敌人后停止索敌，不会拐弯再打其他敌人");
         }
 
     }

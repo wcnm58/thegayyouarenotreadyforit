@@ -70,6 +70,11 @@ namespace EmberCorridor
         private bool _infinitePierce;            // v5.6 弓箭满级被动：箭矢无限穿透（每个敌人只结算一次）
         private float _firstHitDamageMul = 1f;   // v5.6：命中首个目标的伤害倍率（主箭 1.5；额外箭矢 / 普通箭 1）
         private bool _firstHitDone;              // 是否已命中过首个目标
+        // ---- v5.7 弓箭满级被动「索敌」：未命中过敌人的箭矢在屏幕内自动拐弯追踪场内敌人 ----
+        private bool _bowHoming;                 // 本发是否启用索敌
+        private Vector2 _bowInitDir = Vector2.right;   // 初始发射方向（90° 限制与目标优先级的基准）
+        private Vector2 _bowInitOrigin;          // 初始发射点（判定目标在初始弹道哪一侧，稳定 90° 边界方向）
+        private bool _bowHomingStopped;          // 已飞出屏幕：停止索敌，保持当前方向继续飞
         private bool _doubleBomb;                // 爆裂 6 件：二次爆破
         private bool _secondExplosion;           // 本次爆炸是二次爆破（不再继续分裂）
         private readonly HashSet<Enemy> _hitEnemies = new HashSet<Enemy>();
@@ -114,6 +119,14 @@ namespace EmberCorridor
         public float FirstHitDamageMul { get { return _firstHitDamageMul; } }
         /// <summary>本发已命中过的敌人数量（无限穿透 / 贯通时用于测试与诊断）。</summary>
         public int PiercedEnemyCount { get { return _hitEnemies.Count; } }
+        /// <summary>v5.7：本发是否为弓箭满级被动索敌箭。</summary>
+        public bool IsBowHoming { get { return _bowHoming; } }
+        /// <summary>v5.7：索敌是否已停止（已飞出屏幕）。</summary>
+        public bool IsBowHomingStopped { get { return _bowHomingStopped; } }
+        /// <summary>v5.7 弓箭索敌：与初始发射弹道最大夹角（90°）——超过的按 90° 边界方向直线飞出屏幕。</summary>
+        public const float BowHomingMaxTurnDeg = 90f;
+        /// <summary>v5.7 弓箭索敌：每秒最大转向角（度/秒），决定弧线拐弯的曲率。</summary>
+        public const float BowHomingTurnRate = 270f;
         /// <summary>烟花炮最远飞行距离（发射时快照）。</summary>
         public float FireworkTotalRange { get { return _fwTotalRange; } }
         /// <summary>烟花炮剩余飞行距离。</summary>
@@ -131,7 +144,7 @@ namespace EmberCorridor
             bool ice = false, bool chain = false, BreakablePlatform ignorePlat = null,
             float splashMul = 1f, float explodeRadiusMul = 1f, bool pierce = false, bool stunSplash = false, bool doubleBomb = false,
             bool fireworkBurn = false, float fireworkPathRadiusMul = 1f, bool fireworkSecondary = false,
-            bool infinitePierce = false, float firstHitDamageMul = 1f)
+            bool infinitePierce = false, float firstHitDamageMul = 1f, bool bowHoming = false)
         {
             GameObject go = new GameObject(fromEnemy ? "EnemyProjectile" : ("Projectile_" + def.id));
             go.transform.position = new Vector3(origin.x, origin.y, 0f);
@@ -162,6 +175,10 @@ namespace EmberCorridor
             p._infinitePierce = infinitePierce;
             p._firstHitDamageMul = firstHitDamageMul > 0f ? firstHitDamageMul : 1f;
             p._firstHitDone = false;
+            p._bowHoming = bowHoming;
+            p._bowInitDir = dir.sqrMagnitude > 0.0001f ? dir.normalized : Vector2.right;
+            p._bowInitOrigin = origin;
+            p._bowHomingStopped = false;
             p._stunSplash = stunSplash;
             p._doubleBomb = doubleBomb;
             p._fireworkBurn = fireworkBurn;
@@ -306,6 +323,9 @@ namespace EmberCorridor
 
             // 重力（只有炸药 > 0）
             _velocity.y -= _gravityPerSec * dt;
+
+            // v5.7 弓箭满级被动：未命中过敌人的箭矢在屏幕内自动索敌拐弯（≤90°；飞出屏幕后停止）
+            if (_bowHoming) UpdateBowHoming(dt);
 
             Vector2 pos = transform.position;
             Vector2 next = pos + _velocity * dt;
@@ -542,6 +562,100 @@ namespace EmberCorridor
                 count++;
             }
             return count;
+        }
+
+        // ------------------------------------------------------------------
+        // v5.7 弓箭满级被动「索敌」：
+        // - 只有「尚未命中过任何敌人」且「仍在屏幕内」的箭才会索敌；飞出屏幕后停止追踪，保持当前方向飞出。
+        // - 目标优先级：选与「初始弹道」夹角最小（即离初始弹道直线最近、需要转向最少）的场内可见敌人；
+        //   与初始弹道夹角超过 90° 的敌人不可直接转向 —— 按 90° 边界方向直线飞行直到飞出屏幕。
+        // - 转向按 BowHomingTurnRate 度/秒平滑拐弯（弧线），始终保持初始速度大小不变。
+        // ------------------------------------------------------------------
+        private static bool IsInCameraView(Vector2 pos)
+        {
+            Camera cam = Camera.main;
+            if (cam == null) return true;
+            float halfH = cam.orthographicSize;
+            float halfW = halfH * Mathf.Max(0.1f, cam.aspect);
+            Vector3 c = cam.transform.position;
+            return pos.x >= c.x - halfW && pos.x <= c.x + halfW
+                && pos.y >= c.y - halfH && pos.y <= c.y + halfH;
+        }
+
+        private static Vector2 RotateDir(Vector2 dir, float deg)
+        {
+            float r = deg * Mathf.Deg2Rad;
+            float cos = Mathf.Cos(r), sin = Mathf.Sin(r);
+            return new Vector2(dir.x * cos - dir.y * sin, dir.x * sin + dir.y * cos);
+        }
+
+        /// <summary>索敌目标：场内可见存活敌人中，与初始弹道夹角最小（离初始弹道最近）的一个；同角度取更近者。</summary>
+        private Enemy FindBowHomingTarget(Vector2 pos)
+        {
+            Enemy best = null;
+            float bestAng = float.MaxValue;
+            float bestSqr = float.MaxValue;
+            for (int i = 0; i < Enemy.All.Count; i++)
+            {
+                Enemy e = Enemy.All[i];
+                if (e == null || !e.IsAlive) continue;
+                Vector2 ep = e.Center;
+                if (!IsInCameraView(ep)) continue;   // 只索敌仍在屏幕内的敌人
+                Vector2 to = ep - pos;
+                float sqr = to.sqrMagnitude;
+                if (sqr < 0.0001f) continue;
+                float ang = Mathf.Abs(Vector2.SignedAngle(_bowInitDir, to));   // 0..180°，越小越贴近初始弹道
+                if (ang < bestAng - 0.001f || (Mathf.Abs(ang - bestAng) <= 0.001f && sqr < bestSqr))
+                {
+                    best = e;
+                    bestAng = ang;
+                    bestSqr = sqr;
+                }
+            }
+            return best;
+        }
+
+        private void UpdateBowHoming(float dt)
+        {
+            if (_bowHomingStopped) return;
+
+            Vector2 pos = transform.position;
+            if (!IsInCameraView(pos))
+            {
+                _bowHomingStopped = true;   // 飞出屏幕外：不能再追踪敌人
+                return;
+            }
+            if (_hitEnemies.Count > 0) return;   // 已命中过敌人：不再索敌（保持当前方向继续穿透飞行）
+
+            Enemy target = FindBowHomingTarget(pos);
+            if (target == null) return;
+
+            Vector2 toTarget = target.Center - pos;
+            if (toTarget.sqrMagnitude < 0.0001f) return;
+
+            float speed = _velocity.magnitude;
+            Vector2 curDir = speed > 0.0001f ? _velocity / speed : _bowInitDir;
+            float curSigned = Mathf.Clamp(Vector2.SignedAngle(_bowInitDir, curDir), -BowHomingMaxTurnDeg, BowHomingMaxTurnDeg);
+
+            // 期望方向（相对初始弹道的带符号角）；超出 ±90° 的部分按 90° 边界截断。
+            // 边界方向取「目标位于初始弹道哪一侧」（目标相对初始发射线的垂直偏移），
+            // 这样即使箭拐弯时越过目标高度，也不会在 +90° / -90° 之间来回翻转。
+            float desiredSigned = Vector2.SignedAngle(_bowInitDir, toTarget.normalized);
+            float clampedDesired;
+            if (desiredSigned > BowHomingMaxTurnDeg || desiredSigned < -BowHomingMaxTurnDeg)
+            {
+                Vector2 rel = target.Center - _bowInitOrigin;
+                float side = _bowInitDir.x * rel.y - _bowInitDir.y * rel.x;   // >0：初始弹道左侧（逆时针 / 上方）
+                if (Mathf.Abs(side) < 0.001f) side = curSigned >= 0f ? 1f : -1f;
+                clampedDesired = side >= 0f ? BowHomingMaxTurnDeg : -BowHomingMaxTurnDeg;
+            }
+            else
+            {
+                clampedDesired = desiredSigned;
+            }
+
+            float newSigned = Mathf.MoveTowards(curSigned, clampedDesired, BowHomingTurnRate * dt);
+            _velocity = RotateDir(_bowInitDir, newSigned) * speed;
         }
 
         /// <summary>检测下一位置是否命中。命中返回 true（后果已处理，弹体已销毁）。</summary>

@@ -40,5 +40,7 @@ namespace EmberCorridor
         public float gravityScale;     // 弹道重力倍率（0 = 完全直线）
         public float lifetime;         // 弹道最长存活时间（秒），超时自爆或消失
         public float projectileRadius; // 命中判定半径（世界单位）
+        /// <summary>v5.7：无限弹药 / 取消装填（弓箭）：不消耗弹匣、不进入装填，只受 fireInterval 限制。</summary>
+        public bool noReload;
     }
 }

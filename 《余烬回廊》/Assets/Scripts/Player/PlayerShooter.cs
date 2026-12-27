@@ -335,9 +335,10 @@ namespace EmberCorridor
             bool fwSecondary = lo != null && weaponId == 4 && lo.Set6(RuneCategory.Attack);
             Projectile.Launch(def, origin, dir, false, dmgMul * (1f + bonus), false, false, standingOn,
                 splashMul, 1f, pierce, stunSplash, false, fireworkBurn, fwPathRadiusMul, fwSecondary,
-                bowPassive, bowPassive ? WeaponDatabase.BowMaxPassiveFirstHitMul : 1f);
+                bowPassive, bowPassive ? WeaponDatabase.BowMaxPassiveFirstHitMul : 1f, bowPassive);
 
             // v5.6 弓箭满级被动：每次射击额外射出 2 支无限穿透箭矢（各 100% 普通箭矢伤害），与主箭成上下 30° 分散
+            // v5.7：3 支箭都带「索敌」——未命中敌人的箭会在屏幕内拐弯追踪其他敌人（≤90° 弹道限制）
             if (bowPassive)
             {
                 for (int k = -1; k <= 1; k += 2)
@@ -346,7 +347,7 @@ namespace EmberCorridor
                     Vector2 d2 = new Vector2(Mathf.Cos(a), Mathf.Sin(a));
                     Projectile.Launch(def, origin, d2, false, dmgMul * (1f + bonus) * WeaponDatabase.BowMaxPassiveExtraDamageMul,
                         false, false, standingOn, splashMul, 1f, false, false, false, false, 1f, false,
-                        true, 1f);
+                        true, 1f, true);
                 }
             }
 

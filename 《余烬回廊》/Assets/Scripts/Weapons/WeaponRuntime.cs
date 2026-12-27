@@ -72,16 +72,19 @@ namespace EmberCorridor
             return def.reloadTime * ((float)used / maxAmmo) * mul;
         }
 
-        /// <summary>现在是否能开火：冷却好了且还有子弹。装填中只要还有剩余子弹也能开火（会取消本次装填）。</summary>
+        /// <summary>v5.7：本武器是否为「无限弹药 / 无需装填」（弓箭）。</summary>
+        public bool NoReload { get { return Def != null && Def.noReload; } }
+
+        /// <summary>现在是否能开火：冷却好了且还有子弹；无限弹药武器只受冷却限制。装填中只要还有剩余子弹也能开火（会取消本次装填）。</summary>
         public bool CanFire
         {
-            get { return Cooldown <= 0f && Ammo > 0; }
+            get { return Cooldown <= 0f && (NoReload || Ammo > 0); }
         }
 
         /// <summary>当前是否处于「还有剩余子弹的装填中」（此时可以开火打断装填）。</summary>
         public bool CanFireWhileReloading
         {
-            get { return IsReloading && Ammo > 0; }
+            get { return !NoReload && IsReloading && Ammo > 0; }
         }
 
         /// <summary>装填进度 0~1，未在装填时返回 0。</summary>
@@ -105,6 +108,14 @@ namespace EmberCorridor
         public bool TryFire()
         {
             if (!CanFire) return false;
+
+            // v5.7 无限弹药 / 无需装填（弓箭）：不消耗弹匣、不进入装填，只走射击间隔冷却
+            if (NoReload)
+            {
+                Ammo = MaxAmmo;
+                Cooldown = Def.fireInterval * _fireIntervalMul;
+                return true;
+            }
 
             // 装填中开火：中断本次装填，使用弹匣里剩余的子弹
             if (IsReloading) CancelReload();
@@ -132,6 +143,18 @@ namespace EmberCorridor
             if (dt < 0f) dt = 0f;
 
             if (Cooldown > 0f) Cooldown = Math.Max(0f, Cooldown - dt);
+
+            // v5.7 无限弹药 / 无需装填：弹药常驻满值，永不进入装填
+            if (NoReload)
+            {
+                Ammo = MaxAmmo;
+                IsReloading = false;
+                ReloadRemaining = 0f;
+                ReloadTotal = 0f;
+                ReloadBullets = 0;
+                _reloadDelayTimer = 0f;
+                return;
+            }
 
             if (IsReloading)
             {
@@ -164,6 +187,7 @@ namespace EmberCorridor
         /// <summary>按下 R 时调用：立刻开始装填（弹匣满或已在装填则无效）。</summary>
         public void ForceReload()
         {
+            if (NoReload) { Ammo = MaxAmmo; return; }   // v5.7：无限弹药武器无需装填
             if (IsReloading || Ammo >= MaxAmmo) return;
             StartReload();
         }

@@ -11,12 +11,12 @@ namespace EmberCorridor
     {
         public static readonly WeaponDef[] Guns =
         {
-            // 1. 弓箭：单体 · 射速快 · 伤害低
+            // 1. 弓箭：无限弹药 · 穿透索敌（v5.7：射击间隔 0.15s → 0.50s，取消装填/无限弹药，只受发射间隔限制）
             new WeaponDef
             {
                 id = "bow", displayName = "弓箭", kind = ProjectileKind.Arrow,
-                damage = 6f, fireInterval = 0.15f, magSize = 12,
-                reloadTime = 0.62f, reloadDelay = 0.30f,
+                damage = 6f, fireInterval = 0.50f, magSize = 12,
+                reloadTime = 0f, reloadDelay = 0f, noReload = true,
                 projectileSpeed = 26f, spreadDeg = 1.5f,
                 splashRadius = 0f, splashDamage = 0f,
                 gravityScale = 0f, lifetime = 1.0f, projectileRadius = 0.14f

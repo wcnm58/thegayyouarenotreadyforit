@@ -39,16 +39,16 @@ namespace EmberCorridor
                 new CodexEntry
                 {
                     name = bow.displayName,
-                    tag = "1 键 · 单体速射",
-                    summary = "射速最快的枪械，单发伤害低，适合清理冲锋兵与补刀。子弹会被盾兵正面挡下大部分伤害。满级被动（v5.6）：箭矢可无限穿透，主箭命中首个目标 150% 伤害，并额外射出 2 支无限穿透箭矢（各 100% 伤害、与主箭成上下 30°）。",
+                    tag = "1 键 · 无限弹药 · 穿透索敌",
+                    summary = "无限弹药、无需装填的弓箭：取消装填时间限制，只受 0.50 秒射击间隔限制，单发伤害低；箭矢会被盾兵正面挡下大部分伤害。满级被动（v5.7）：「无限穿透 + 索敌」——箭矢可无限穿透，主箭命中首个目标 150% 伤害，每次射击额外射出 2 支无限穿透箭矢（各 100% 伤害、与主箭成上下 30°）；未命中过敌人的箭矢会在屏幕内拐弯追踪离初始弹道最近的敌人（与初始弹道夹角最多 90°，超出按 90° 方向直线飞出屏幕，飞出屏幕后不再追踪）。",
                     stats = new[]
                     {
                         "单发伤害    " + N(bow.damage),
-                        "射击间隔    " + F2(bow.fireInterval) + " 秒（约 " + (1f / bow.fireInterval).ToString("0.0") + " 发/秒）",
-                        "弹匣容量    " + bow.magSize + " 发",
-                        "装填时间    整匣 " + F2(bow.reloadTime) + " 秒（每发 " + F2(bow.reloadTime / bow.magSize) + " 秒；剩余子弹越多越快，装填中可用剩余子弹）",
+                        "射击间隔    " + F2(bow.fireInterval) + " 秒（约 " + (1f / bow.fireInterval).ToString("0.0") + " 发/秒；弹药充足时）",
+                        "弹药 / 装填    无限弹药 · 无需装填（取消装填时间限制，只受射击间隔限制）",
                         "弹速 / 散布    " + N(bow.projectileSpeed) + " / " + N(bow.spreadDeg) + "°",
-                        "满级被动（v5.6）    箭矢可无限穿透（同一发对同一敌人只结算一次）；主箭命中首个目标 " + N(WeaponDatabase.BowMaxPassiveFirstHitMul * 100f) + "% 伤害；每次射击额外射出 " + WeaponDatabase.BowMaxPassiveExtraCount + " 支无限穿透箭矢（各为普通箭矢 " + N(WeaponDatabase.BowMaxPassiveExtraDamageMul * 100f) + "% 伤害），与主箭成上下 " + N(WeaponDatabase.BowMaxPassiveSpreadDeg) + "° 角分散",
+                        "满级被动（v5.7）    箭矢可无限穿透（同一发对同一敌人只结算一次）；主箭命中首个目标 " + N(WeaponDatabase.BowMaxPassiveFirstHitMul * 100f) + "% 伤害；每次射击额外射出 " + WeaponDatabase.BowMaxPassiveExtraCount + " 支无限穿透箭矢（各为普通箭矢 " + N(WeaponDatabase.BowMaxPassiveExtraDamageMul * 100f) + "% 伤害），与主箭成上下 " + N(WeaponDatabase.BowMaxPassiveSpreadDeg) + "° 角分散",
+                        "索敌（满级被动）    未命中过敌人的箭矢在屏幕内自动拐弯追踪：优先选择离初始弹道最近（与初始弹道夹角最小）的敌人；与初始弹道夹角最多 ±" + N(Projectile.BowHomingMaxTurnDeg) + "°（超出按 90° 方向直线飞出屏幕），转向速度 " + N(Projectile.BowHomingTurnRate) + "°/秒；已命中过敌人或飞出屏幕的箭不再追踪",
                         "攻击套加成    4 件：弓箭射速 +15%；6 件「箭雨」：每第 5 发额外射出 2 支散射箭（各 60% 伤害）"
                     }
                 },
