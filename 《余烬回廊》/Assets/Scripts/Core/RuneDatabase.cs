@@ -189,7 +189,7 @@ namespace EmberCorridor
                 new RuneDef
                 {
                     id = "jiji", name = "急救", category = RuneCategory.Survival,
-                    statText = "生命首次降到 50% 以下时立刻回复（冷却 60 秒）", baseValue = 14.0f, valueKind = "flat"
+                    statText = "生命首次降到 50% 以下时立刻回复（冷却 20 秒）", baseValue = 14.0f, valueKind = "flat"
                 },
                 new RuneDef
                 {

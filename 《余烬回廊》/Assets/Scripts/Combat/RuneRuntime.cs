@@ -42,6 +42,8 @@ namespace EmberCorridor
         public const float KillCdrPerSecondCap = 2.0f;
         /// <summary>连锁收割：1.5 秒内最多额外触发的次数（v4.7：3 → 2，避免连续击杀无限返还）。</summary>
         public const int ChainKillMaxExtra = 2;
+        /// <summary>v5.9：急救符石触发后的冷却时间（秒；原 60 秒 → 20 秒）。</summary>
+        public const float EmergencyCooldownSeconds = 20f;
 
         public float EmergencyCooldown { get { return _emergencyCd; } }
         public bool ReviveAvailable { get { return Loadout.Set6(RuneCategory.Survival) && !_reviveUsed; } }
@@ -136,11 +138,11 @@ namespace EmberCorridor
                 }
             }
 
-            // ---------- 急救：生命首次降到 50% 以下立刻回血（60 秒 CD）----------
+            // ---------- 急救：生命首次降到 50% 以下立刻回血（v5.9：冷却 60 秒 → 20 秒）----------
             if (Loadout.EmergencyHeal > 0f && _emergencyCd <= 0f && _health.HpRatio < 0.5f)
             {
                 _health.Heal(Loadout.EmergencyHeal);
-                _emergencyCd = 60f;
+                _emergencyCd = EmergencyCooldownSeconds;
                 FlashEffect.Spawn(transform.position, 0.9f, new Color(0.55f, 0.95f, 0.65f, 0.85f), 0.22f);
                 FloatingText.Spawn((Vector2)transform.position + Vector2.up * 1.15f,
                     "急救 +" + Mathf.RoundToInt(Loadout.EmergencyHeal), new Color(0.6f, 0.95f, 0.7f, 1f), 0.95f);

@@ -2644,13 +2644,15 @@ namespace EmberCorridor.Tests
             Assert.AreEqual(2 * 22.4f, lo.EmergencyHeal, 0.01f, "2 紫急救：22.4 × 2 = 44.8（奶量只来自词条）");
             Assert.AreEqual(2 * 0.4f + 0.3f, lo.RegenPerSec, 0.001f, "2 紫再生 0.4 × 2 + 生存 2 件 0.3 = 1.1/秒");
 
-            // 急救：生命首次低于 50% 立刻回复（60 秒 CD）
+            // 急救：生命首次低于 50% 立刻回复（v5.9：冷却 60 秒 → 20 秒）
+            Assert.AreEqual(20f, RuneRuntime.EmergencyCooldownSeconds, 0.0001f, "v5.9：急救冷却 20 秒（原 60 秒）");
             p.Health.Init(100f);
             p.Health.shield = 0f;
             p.Health.currentHp = 45f;
             yield return null;
             Assert.AreEqual(45f + 44.8f, p.Health.currentHp, 0.05f, "急救应回复 44.8 点（45 + 44.8 = 89.8）");
-            Assert.Greater(RuneRuntime.Instance.EmergencyCooldown, 58f, "急救进入 60 秒冷却");
+            Assert.Greater(RuneRuntime.Instance.EmergencyCooldown, 18f, "急救进入 20 秒冷却（触发后剩余约 20 秒）");
+            Assert.LessOrEqual(RuneRuntime.Instance.EmergencyCooldown, 20f, "急救冷却不超过 20 秒");
             p.Health.currentHp = 45f;
             yield return new WaitForSeconds(0.25f);
             Assert.Less(p.Health.currentHp, 47f, "冷却中不再触发急救（只受脱战再生影响）");
