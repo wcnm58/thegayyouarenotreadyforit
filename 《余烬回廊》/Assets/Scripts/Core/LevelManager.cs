@@ -1541,6 +1541,12 @@ namespace EmberCorridor
         /// </summary>
         public ThrowSolver.Solution ResolveThrow(Vector2 origin, Vector2 cursorWorld, float gravity)
         {
+            // v5.6：轨迹解算保持原样，返回前统一按 ThrowSolver.FlightSpeedMul 加速（轨迹 / 落点不变，飞行时间缩短）
+            return ThrowSolver.ApplyFlightSpeed(ResolveThrowRaw(origin, cursorWorld, gravity));
+        }
+
+        private ThrowSolver.Solution ResolveThrowRaw(Vector2 origin, Vector2 cursorWorld, float gravity)
+        {
             gravity = Mathf.Max(0.1f, gravity);
 
             // 可选：初版「落点 = 准星正下方最近平台上离准星最近的点」方案（不替换现有方案，仅作为选项）
@@ -1548,7 +1554,7 @@ namespace EmberCorridor
             {
                 ThrowSolver.Solution legacy;
                 if (TryResolveLegacyThrow(origin, cursorWorld, gravity, out legacy)) return legacy;
-                return ThrowSolver.Direct(origin, cursorWorld, gravity);
+                return ThrowSolver.DirectRaw(origin, cursorWorld, gravity);
             }
 
             float tC;

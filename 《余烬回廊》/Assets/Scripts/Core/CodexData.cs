@@ -40,7 +40,7 @@ namespace EmberCorridor
                 {
                     name = bow.displayName,
                     tag = "1 键 · 单体速射",
-                    summary = "射速最快的枪械，单发伤害低，适合清理冲锋兵与补刀。子弹会被盾兵正面挡下大部分伤害。",
+                    summary = "射速最快的枪械，单发伤害低，适合清理冲锋兵与补刀。子弹会被盾兵正面挡下大部分伤害。满级被动（v5.6）：箭矢可无限穿透，主箭命中首个目标 150% 伤害，并额外射出 2 支无限穿透箭矢（各 100% 伤害、与主箭成上下 30°）。",
                     stats = new[]
                     {
                         "单发伤害    " + N(bow.damage),
@@ -48,6 +48,7 @@ namespace EmberCorridor
                         "弹匣容量    " + bow.magSize + " 发",
                         "装填时间    整匣 " + F2(bow.reloadTime) + " 秒（每发 " + F2(bow.reloadTime / bow.magSize) + " 秒；剩余子弹越多越快，装填中可用剩余子弹）",
                         "弹速 / 散布    " + N(bow.projectileSpeed) + " / " + N(bow.spreadDeg) + "°",
+                        "满级被动（v5.6）    箭矢可无限穿透（同一发对同一敌人只结算一次）；主箭命中首个目标 " + N(WeaponDatabase.BowMaxPassiveFirstHitMul * 100f) + "% 伤害；每次射击额外射出 " + WeaponDatabase.BowMaxPassiveExtraCount + " 支无限穿透箭矢（各为普通箭矢 " + N(WeaponDatabase.BowMaxPassiveExtraDamageMul * 100f) + "% 伤害），与主箭成上下 " + N(WeaponDatabase.BowMaxPassiveSpreadDeg) + "° 角分散",
                         "攻击套加成    4 件：弓箭射速 +15%；6 件「箭雨」：每第 5 发额外射出 2 支散射箭（各 60% 伤害）"
                     }
                 },

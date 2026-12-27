@@ -328,11 +328,27 @@ namespace EmberCorridor
 
             // 烟花炮满级被动：灼烧命中的敌人（每秒 5% 最大生命，持续 3 秒）
             bool fireworkBurn = def.kind == ProjectileKind.Firework && maxedPassive;
+            // v5.6 弓箭满级被动：主箭无限穿透、命中首个目标 150% 伤害，并额外射出 2 支无限穿透箭矢（上下 30°）
+            bool bowPassive = def.kind == ProjectileKind.Arrow && maxedPassive;
             // v4.7 烟花炮专属符石联动：攻击 4 件路径爆炸范围 +15%；攻击 6 件「连环爆」终点爆炸后再触发一次小型二次爆炸
             float fwPathRadiusMul = 1f + (lo != null && weaponId == 4 ? lo.WeaponFireworkBlastBonus : 0f);
             bool fwSecondary = lo != null && weaponId == 4 && lo.Set6(RuneCategory.Attack);
             Projectile.Launch(def, origin, dir, false, dmgMul * (1f + bonus), false, false, standingOn,
-                splashMul, 1f, pierce, stunSplash, false, fireworkBurn, fwPathRadiusMul, fwSecondary);
+                splashMul, 1f, pierce, stunSplash, false, fireworkBurn, fwPathRadiusMul, fwSecondary,
+                bowPassive, bowPassive ? WeaponDatabase.BowMaxPassiveFirstHitMul : 1f);
+
+            // v5.6 弓箭满级被动：每次射击额外射出 2 支无限穿透箭矢（各 100% 普通箭矢伤害），与主箭成上下 30° 分散
+            if (bowPassive)
+            {
+                for (int k = -1; k <= 1; k += 2)
+                {
+                    float a = (deg + k * WeaponDatabase.BowMaxPassiveSpreadDeg) * Mathf.Deg2Rad;
+                    Vector2 d2 = new Vector2(Mathf.Cos(a), Mathf.Sin(a));
+                    Projectile.Launch(def, origin, d2, false, dmgMul * (1f + bonus) * WeaponDatabase.BowMaxPassiveExtraDamageMul,
+                        false, false, standingOn, splashMul, 1f, false, false, false, false, 1f, false,
+                        true, 1f);
+                }
+            }
 
             // 攻击 6 件终极效果（弓箭）：「箭雨」——每第 5 发箭额外射出 2 支散射箭（各 60% 伤害）
             if (weaponId == 0 && runes != null && runes.OnBowShot())

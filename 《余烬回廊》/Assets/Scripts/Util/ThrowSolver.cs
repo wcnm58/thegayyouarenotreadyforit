@@ -34,6 +34,13 @@ namespace EmberCorridor
         public const float MaxFlightTime = 1.9f;   // 到准星的最长基准滞空时间
         private const float MaxArcHeight = 4.6f;   // 准星极高时，上升段需要的时间上限
 
+        /// <summary>
+        /// v5.6 投掷物（炸药 / 寒霜 / 磐岩 / 毒药法术瓶）飞行速度倍率：
+        /// 解析抛物线轨迹、落点、准星交点完全不变，只把整条弧线按 1/倍率 的时间飞完（默认 1.5 倍速）。
+        /// 由 ApplyFlightSpeed 作用在 ResolveThrow / Direct 返回的解上，瞄准预览、实际弹体、法术瓶共用同一个解，所见即所得。
+        /// </summary>
+        public const float FlightSpeedMul = 1.5f;
+
         /// <summary>一次投掷的完整解：出手点、准星、落点、初速度、重力与两个关键时刻。</summary>
         public struct Solution
         {
@@ -110,8 +117,23 @@ namespace EmberCorridor
             return new Vector2(dx / t, dy / t + 0.5f * gravity * t);
         }
 
-        /// <summary>没有地形可落时（或旧调用）：把目标点直接当作落点。</summary>
-        public static Solution Direct(Vector2 start, Vector2 target, float gravity)
+        /// <summary>
+        /// v5.6：把解按飞行速度倍率加速——P'(t) = origin + (v·k)t − 0.5·(g·k²)t² = P(k·t)；
+        /// 落点 / 准星 / 弧线形状完全不变，飞行时间（cursorTime、flightTime）缩短为 1/k。
+        /// </summary>
+        public static Solution ApplyFlightSpeed(Solution s, float mul = FlightSpeedMul)
+        {
+            if (mul <= 0f || Mathf.Approximately(mul, 1f)) return s;
+            float k = mul;
+            s.velocity *= k;
+            s.gravity *= k * k;
+            s.cursorTime /= k;
+            s.flightTime /= k;
+            return s;
+        }
+
+        /// <summary>没有地形可落时（或旧调用）：把目标点直接当作落点（原始速度，未加速；仅供内部组合）。</summary>
+        public static Solution DirectRaw(Vector2 start, Vector2 target, float gravity)
         {
             gravity = Mathf.Max(0.1f, gravity);
             float t;
@@ -128,6 +150,12 @@ namespace EmberCorridor
                 cursorOnArc = true,
                 onGround = true
             };
+        }
+
+        /// <summary>没有地形可落时（或旧调用）：把目标点直接当作落点（v5.6：按 FlightSpeedMul 加速，轨迹不变、时间缩短）。</summary>
+        public static Solution Direct(Vector2 start, Vector2 target, float gravity)
+        {
+            return ApplyFlightSpeed(DirectRaw(start, target, gravity));
         }
 
         // ------------------------------------------------------------------

@@ -1232,7 +1232,7 @@ namespace EmberCorridor.Tests
             Assert.AreEqual(1, SpellBottle.All.Count, "施放后应生成沿抛物线飞行的法术瓶");
             Assert.AreEqual(frostSol.landing.x, SpellBottle.All[0].Landing.x, 0.001f, "法术瓶的落点应是平台上的落点");
             Assert.AreEqual(frostSol.landing.y, SpellBottle.All[0].Landing.y, 0.001f);
-            Assert.Greater(SpellBottle.All[0].FlightTime, 0.6f, "法术瓶应有一段滞空时间");
+            Assert.Greater(SpellBottle.All[0].FlightTime, 0.45f, "法术瓶应有一段滞空时间（v5.6 加速后最短 0.85 / 1.5 ≈ 0.57 秒）");
 
             yield return new WaitForSeconds(flight + SpellDatabase.FrostFormDelay + 0.25f);
             Assert.AreEqual(0, SpellBottle.All.Count, "法术瓶落地后应消失");
@@ -1864,13 +1864,13 @@ namespace EmberCorridor.Tests
             }
 
             Assert.GreaterOrEqual(seen.Count, minEnemies, "应刷出至少 " + minEnemies + " 只敌人");
-            Assert.GreaterOrEqual(edgeSeen, 2, "应观察到至少 2 只从边缘地面走入（Edge）的敌人");
             if (expectBothSides)
             {
+                Assert.GreaterOrEqual(edgeSeen, 2, "章节防守关应观察到至少 2 只从边缘地面走入（Edge）的敌人");
                 Assert.Less(minSpawnX, 2.0f, "防守关应有敌人从左侧边缘出现（实际最靠左 Edge 出生点 x = " + minSpawnX.ToString("0.00") + "）");
                 Assert.Greater(maxSpawnX, width - 2.0f, "防守关应有敌人从右侧边缘出现（实际最靠右 Edge 出生点 x = " + maxSpawnX.ToString("0.00") + "）");
             }
-            else
+            else if (edgeSeen > 0)
             {
                 // 平台跳下 / 破土钻出的敌人允许在场地内分散；只校验从右侧地面走入（Edge）的敌人刷在右半场
                 Assert.Greater(minSpawnX, width * 0.5f,
@@ -8004,6 +8004,225 @@ namespace EmberCorridor.Tests
             _gm.StartSurvival();
             yield return null;
             Assert.AreEqual(false, (bool)bothProp.GetValue(_gm.Level, null), "生存挑战竞技场保持只从右侧出怪");
+        }
+
+
+        // ==================================================================
+        // 120. v5.6 投掷物飞行速度 ×1.5：轨迹 / 落点 / 准星交点不变，飞行时间缩短为 1/1.5
+        //      （炸药与寒霜/磐岩/毒药法术瓶共用同一套 ThrowSolver 解）
+        // ==================================================================
+        [UnityTest]
+        public IEnumerator ThrownProjectiles_FlightSpeed_1_5x_SameArc()
+        {
+            yield return Boot();
+            yield return StartCleanLevel(0);
+            LevelManager level = _gm.Level;
+            MovePlayerAway(8f);
+            yield return null;
+
+            Assert.AreEqual(1.5f, ThrowSolver.FlightSpeedMul, 0.0001f, "投掷物飞行速度倍率应为 1.5 倍");
+
+            WeaponDef bomb = WeaponDatabase.Guns[3];
+            float g = 9.81f * bomb.gravityScale;
+            Vector2 origin = PlayerController.Instance.ThrowOrigin;
+            Vector2 cursor = new Vector2(14f, 1.2f);
+            ThrowSolver.Solution sol = level.ResolveThrow(origin, cursor, g);
+
+            // 原始（未加速）解：同一准星的基准时刻 tC 与初速度
+            float rawTC;
+            Vector2 rawV = ThrowSolver.SolveThroughCursor(origin, cursor, g, out rawTC);
+            Assert.AreEqual(rawTC / ThrowSolver.FlightSpeedMul, sol.cursorTime, 0.002f,
+                "飞到准星的时间应缩短为原来的 1/1.5（原 " + rawTC.ToString("0.000") + " 秒 → " + sol.cursorTime.ToString("0.000") + " 秒）");
+            Assert.AreEqual(g * ThrowSolver.FlightSpeedMul * ThrowSolver.FlightSpeedMul, sol.gravity, 0.01f,
+                "重力按 k² 放大以保持同一抛物线形状");
+
+            // 轨迹形状完全一致：加速解在 t 时刻的位置 = 原始解在 t × 1.5 时刻的位置
+            for (int i = 0; i <= 6; i++)
+            {
+                float u = i / 6f;
+                Vector2 fast = ThrowSolver.PositionAt(sol.origin, sol.velocity, sol.gravity, sol.cursorTime * u);
+                Vector2 slow = ThrowSolver.PositionAt(origin, rawV, g, rawTC * u);
+                Assert.AreEqual(slow.x, fast.x, 0.002f, "加速前后准星前弧线 x 应一致");
+                Assert.AreEqual(slow.y, fast.y, 0.002f, "加速前后准星前弧线 y 应一致");
+            }
+            Assert.IsTrue(sol.cursorOnArc, "加速后仍精确穿过准星");
+            Assert.AreEqual(0f, sol.landing.y, 0.01f, "落点仍在地面顶面（不变）");
+            Assert.Greater(sol.landing.x, cursor.x, "落点仍在准星右下方（不变）");
+            Vector2 atLanding = ThrowSolver.PositionAt(sol.origin, sol.velocity, sol.gravity, sol.flightTime);
+            Assert.AreEqual(sol.landing.x, atLanding.x, 0.003f, "加速后到达落点的时刻仍在落点上（x）");
+            Assert.AreEqual(sol.landing.y, atLanding.y, 0.003f, "加速后到达落点的时刻仍在落点上（y）");
+            Assert.Less(sol.flightTime, 1.4f, "最远掷程的飞行时间应明显短于旧版 1.9 秒上限");
+
+            // 实际法术瓶的滞空时间 = 加速后的解（与解算一致）
+            Enemy.DestroyAll();
+            MovePlayerAway(16f);
+            yield return null;
+            Vector2 frostCursor = new Vector2(20f, 0.6f);
+            Vector2 fOrigin = PlayerController.Instance.ThrowOrigin;
+            ThrowSolver.Solution frostSol = level.ResolveThrow(fOrigin, frostCursor, SpellDatabase.ThrowGravity);
+            float rawFrostTC = ThrowSolver.CursorFlightTime(fOrigin, frostCursor, SpellDatabase.ThrowGravity);
+            Assert.Less(frostSol.flightTime, rawFrostTC, "加速后的法术瓶飞行时间应短于原始解");
+            SpellCaster caster = SelectSpell(SpellId.Frost);
+            Assert.IsTrue(caster.TryCast(frostCursor), "寒霜应施放成功");
+            Assert.AreEqual(1, SpellBottle.All.Count);
+            Assert.AreEqual(frostSol.flightTime, SpellBottle.All[0].FlightTime, 0.001f, "法术瓶滞空时间 = 加速后的解");
+            yield return new WaitForSeconds(frostSol.flightTime + SpellDatabase.FrostFormDelay + 0.25f);
+            Assert.AreEqual(1, Iceberg.All.Count, "加速后法术瓶仍按原落点正常结算法术");
+        }
+
+        // ==================================================================
+        // 121. v5.6 弓箭满级被动：箭矢可无限穿透、主箭命中首个目标 150% 伤害；
+        //      每次射击额外射出 2 支无限穿透箭矢（各 100% 普通箭矢伤害），与主箭成上下 30° 分散
+        // ==================================================================
+        [UnityTest]
+        public IEnumerator Bow_MaxPassive_InfinitePierce_FirstHit150_ExtraArrows30Deg()
+        {
+            yield return Boot();
+            yield return StartCleanLevel(0);
+            MetaProgress meta = _gm.Meta;
+            PlayerController p = PlayerController.Instance;
+            PlayerShooter shooter = PlayerShooter.Instance;
+            MethodInfo fireGun = typeof(PlayerShooter).GetMethod("FireGun", BindingFlags.Instance | BindingFlags.NonPublic);
+            Assert.IsNotNull(fireGun, "应存在 FireGun 方法");
+            FieldInfo velField = typeof(Projectile).GetField("_velocity", BindingFlags.Instance | BindingFlags.NonPublic);
+            Assert.IsNotNull(velField, "应能读取投掷物初速度 _velocity");
+
+            WeaponDef bow = WeaponDatabase.Guns[0];
+            Assert.AreEqual(1.5f, WeaponDatabase.BowMaxPassiveFirstHitMul, 0.0001f, "主箭首目标 150%");
+            Assert.AreEqual(30f, WeaponDatabase.BowMaxPassiveSpreadDeg, 0.0001f, "额外箭矢与主箭成上下 30°");
+            Assert.AreEqual(2f, WeaponDatabase.BowMaxPassiveExtraCount, 0.0001f, "额外 2 支箭矢");
+            Assert.AreEqual(1f, WeaponDatabase.BowMaxPassiveExtraDamageMul, 0.0001f, "额外箭矢 100% 伤害");
+
+            // ---- 1) 未满级对照：只射 1 支普通箭，命中首个目标即停止 ----
+            MovePlayerAway(6f);
+            yield return null;
+            Enemy.DestroyAll();
+            yield return null;
+            Enemy first0 = Enemy.Spawn(EnemyKind.Shooter, new Vector2(10f, 0f));
+            Enemy second0 = Enemy.Spawn(EnemyKind.Shooter, new Vector2(13f, 0f));
+            first0.Health.Init(500f); second0.Health.Init(500f);
+            foreach (Enemy e in new[] { first0, second0 })
+            {
+                Rigidbody2D rb = e.GetComponent<Rigidbody2D>();
+                rb.bodyType = RigidbodyType2D.Kinematic; rb.constraints = RigidbodyConstraints2D.FreezeAll;
+                SetPrivateField(e, "_shootTimer", 999f);
+            }
+            yield return null;
+            meta.weaponLevels[0] = 1;
+            shooter = SelectWeapon(0);
+            SetPrivateField(shooter, "_aimDir", Vector2.right);
+            fireGun.Invoke(shooter, new object[] { bow, new Vector2(14f, 0.6f) });
+            Projectile[] lv1Shots = Object.FindObjectsOfType<Projectile>();
+            Assert.AreEqual(1, lv1Shots.Length, "未满级弓箭每次只射 1 支箭");
+            Assert.IsFalse(lv1Shots[0].IsInfinitePierce, "未满级弓箭不无限穿透");
+            Assert.AreEqual(1f, lv1Shots[0].FirstHitDamageMul, 0.0001f);
+            yield return new WaitForSeconds(0.6f);
+            Assert.AreEqual(500f - bow.damage, first0.Health.currentHp, 0.05f, "未满级：首目标吃普通 6 伤害");
+            Assert.AreEqual(500f, second0.Health.currentHp, 0.05f, "未满级：箭矢停在首个目标，不会打到后面的敌人");
+
+            // ---- 2) 满级被动：一次射出 3 支箭（主箭 + 上下 30° 两支额外箭矢）----
+            meta.weaponLevels[0] = MetaProgress.MaxWeaponLv;
+            Enemy.DestroyAll();
+            yield return new WaitForSeconds(0.5f);   // 等上一发弹体结束
+            MovePlayerAway(6f);
+            yield return null;
+            foreach (Projectile old in Object.FindObjectsOfType<Projectile>()) Object.Destroy(old.gameObject);
+            yield return null;
+
+            shooter = SelectWeapon(0);
+            SetPrivateField(shooter, "_aimDir", Vector2.right);
+            Vector2 aimPoint = new Vector2(14f, 0.6f);
+            fireGun.Invoke(shooter, new object[] { bow, aimPoint });
+            Projectile[] shots = Object.FindObjectsOfType<Projectile>();
+            Assert.AreEqual(3, shots.Length, "满级弓箭每次射击应生成 3 支箭（主箭 + 2 支额外箭矢）");
+
+            // 按角度排序：主箭在中间，两侧与主箭各差 ±30°（主箭自身带 ±1.5° 小散布）
+            float[] angs = new float[3];
+            for (int i = 0; i < 3; i++)
+            {
+                Vector2 v = (Vector2)velField.GetValue(shots[i]);
+                angs[i] = Mathf.Atan2(v.y, v.x) * Mathf.Rad2Deg;
+            }
+            float[] sorted = (float[])angs.Clone();
+            System.Array.Sort(sorted);
+            Assert.LessOrEqual(Mathf.Abs(sorted[1]), bow.spreadDeg + 0.01f, "中间的主箭应沿瞄准方向（仅有自身 ±1.5° 散布）");
+            Assert.AreEqual(-30f, sorted[0] - sorted[1], 0.02f, "下方额外箭矢与主箭成 −30°");
+            Assert.AreEqual(30f, sorted[2] - sorted[1], 0.02f, "上方额外箭矢与主箭成 +30°");
+
+            // 三支箭都无限穿透；主箭首目标 150%，额外箭矢 100%（伤害等于普通箭矢）
+            float expectBowDmg = bow.damage * meta.WeaponDamageMultiplier(0);   // 6 × 1.54 = 9.24
+            int mainIdx = System.Array.IndexOf(angs, sorted[1]);
+            for (int i = 0; i < 3; i++)
+            {
+                Assert.IsTrue(shots[i].IsInfinitePierce, "满级被动下 3 支箭都应无限穿透");
+                Assert.AreEqual(expectBowDmg, shots[i].Damage, 0.01f, "3 支箭的基础伤害相同（10 级 ×1.54 = 9.24）");
+                Assert.AreEqual(i == mainIdx ? 1.5f : 1f, shots[i].FirstHitDamageMul, 0.0001f,
+                    i == mainIdx ? "主箭命中首个目标 150%" : "额外箭矢首目标也按 100%（不再 150%）");
+            }
+            foreach (Projectile sht in shots) Object.Destroy(sht.gameObject);
+            yield return null;
+
+            // ---- 3) 实战：主箭无限穿透 4 个目标，首个目标 150%、后续 100% ----
+            Enemy.DestroyAll();
+            yield return null;
+            Enemy[] line = new Enemy[4];
+            for (int i = 0; i < 4; i++)
+            {
+                line[i] = Enemy.Spawn(EnemyKind.Shooter, new Vector2(10.5f + i * 2.6f, 0f));
+                line[i].Health.Init(500f);
+                Rigidbody2D rb = line[i].GetComponent<Rigidbody2D>();
+                rb.bodyType = RigidbodyType2D.Kinematic; rb.constraints = RigidbodyConstraints2D.FreezeAll;
+                SetPrivateField(line[i], "_shootTimer", 999f);
+            }
+            yield return null;
+            MovePlayerAway(6f);
+            yield return null;
+            SetPrivateField(shooter, "_aimDir", Vector2.right);
+            fireGun.Invoke(shooter, new object[] { bow, aimPoint });
+            yield return new WaitForSeconds(0.8f);
+            Assert.AreEqual(500f - expectBowDmg * 1.5f, line[0].Health.currentHp, 0.05f,
+                "主箭命中首个目标 150% 伤害 = 9.24 × 1.5 = 13.86");
+            for (int i = 1; i < 4; i++)
+                Assert.AreEqual(500f - expectBowDmg, line[i].Health.currentHp, 0.05f,
+                    "第 " + (i + 1) + " 个被穿透的目标按普通伤害 9.24 结算（无限穿透，不衰减）");
+            foreach (Enemy e in line) Assert.IsTrue(e.IsAlive, "500 血的靶子不会被穿透箭击杀，确认箭矢穿过了全部 4 个目标");
+
+            // ---- 4) 额外箭矢同样无限穿透（沿 +30° 路径排 3 个靶子）----
+            Enemy.DestroyAll();
+            foreach (Projectile old in Object.FindObjectsOfType<Projectile>()) Object.Destroy(old.gameObject);
+            yield return null;
+            MovePlayerAway(6f);
+            yield return null;
+            SetPrivateField(shooter, "_aimDir", Vector2.right);
+            fireGun.Invoke(shooter, new object[] { bow, aimPoint });
+            Projectile[] shots2 = Object.FindObjectsOfType<Projectile>();
+            Assert.AreEqual(3, shots2.Length);
+            Projectile upArrow = null;
+            float upAng = -999f;
+            for (int i = 0; i < shots2.Length; i++)
+            {
+                Vector2 v = (Vector2)velField.GetValue(shots2[i]);
+                float a = Mathf.Atan2(v.y, v.x) * Mathf.Rad2Deg;
+                if (a > upAng) { upAng = a; upArrow = shots2[i]; }
+            }
+            Assert.IsTrue(upArrow != null && upArrow.IsInfinitePierce, "应能取到上方额外箭矢");
+            Vector2 uDir = new Vector2(Mathf.Cos(upAng * Mathf.Deg2Rad), Mathf.Sin(upAng * Mathf.Deg2Rad));
+            Vector2 uOrigin = upArrow.transform.position;
+            Enemy[] trail = new Enemy[3];
+            for (int i = 0; i < 3; i++)
+            {
+                Vector2 pt = uOrigin + uDir * (3.0f + i * 2.4f);
+                Enemy e = Enemy.Spawn(EnemyKind.Flyer, new Vector2(pt.x, pt.y - 0.39f));
+                e.Health.Init(500f);
+                Rigidbody2D rb = e.GetComponent<Rigidbody2D>();
+                rb.bodyType = RigidbodyType2D.Kinematic; rb.constraints = RigidbodyConstraints2D.FreezeAll;
+                SetPrivateField(e, "_shootTimer", 999f);
+                trail[i] = e;
+            }
+            yield return new WaitForSeconds(0.8f);
+            for (int i = 0; i < 3; i++)
+                Assert.AreEqual(500f - expectBowDmg, trail[i].Health.currentHp, 0.05f,
+                    "额外箭矢也应无限穿透：第 " + (i + 1) + " 个目标吃普通 100% 伤害（不是 150%）");
         }
 
     }

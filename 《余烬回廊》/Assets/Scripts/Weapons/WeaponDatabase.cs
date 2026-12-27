@@ -78,6 +78,13 @@ namespace EmberCorridor
         /// </summary>
         public static readonly string[] StableIds = { "bow", "musket", "cannon", "bomb", "firework" };
 
+        // ---- v5.6 弓箭满级被动（Lv10）：主箭可无限穿透、命中首个目标 150% 伤害；
+        //      每次射击额外射出 2 支无限穿透箭矢（各 100% 普通箭矢伤害），与主箭成上下 30° 分散 ----
+        public const float BowMaxPassiveFirstHitMul = 1.5f;
+        public const float BowMaxPassiveSpreadDeg = 30f;
+        public const float BowMaxPassiveExtraCount = 2f;
+        public const float BowMaxPassiveExtraDamageMul = 1f;
+
         /// <summary>按稳定武器 ID 查下标（找不到返回 -1）。</summary>
         public static int IndexOfId(string id)
         {
