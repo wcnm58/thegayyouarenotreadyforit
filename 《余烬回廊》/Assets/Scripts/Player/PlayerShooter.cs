@@ -328,17 +328,17 @@ namespace EmberCorridor
 
             // 烟花炮满级被动：灼烧命中的敌人（每秒 5% 最大生命，持续 3 秒）
             bool fireworkBurn = def.kind == ProjectileKind.Firework && maxedPassive;
-            // v5.6 弓箭满级被动：主箭无限穿透、命中首个目标 150% 伤害，并额外射出 2 支无限穿透箭矢（上下 30°）
+            // 弓箭满级被动：主箭无限穿透 + 索敌；另射出 2 支无限穿透箭矢（上下 30°，各 25% 伤害）；v5.8 移除首目标 150%
             bool bowPassive = def.kind == ProjectileKind.Arrow && maxedPassive;
             // v4.7 烟花炮专属符石联动：攻击 4 件路径爆炸范围 +15%；攻击 6 件「连环爆」终点爆炸后再触发一次小型二次爆炸
             float fwPathRadiusMul = 1f + (lo != null && weaponId == 4 ? lo.WeaponFireworkBlastBonus : 0f);
             bool fwSecondary = lo != null && weaponId == 4 && lo.Set6(RuneCategory.Attack);
             Projectile.Launch(def, origin, dir, false, dmgMul * (1f + bonus), false, false, standingOn,
                 splashMul, 1f, pierce, stunSplash, false, fireworkBurn, fwPathRadiusMul, fwSecondary,
-                bowPassive, bowPassive ? WeaponDatabase.BowMaxPassiveFirstHitMul : 1f, bowPassive);
+                bowPassive, bowPassive);
 
-            // v5.6 弓箭满级被动：每次射击额外射出 2 支无限穿透箭矢（各 100% 普通箭矢伤害），与主箭成上下 30° 分散
-            // v5.7：3 支箭都带「索敌」——未命中敌人的箭会在屏幕内拐弯追踪其他敌人（≤90° 弹道限制）
+            // 弓箭满级被动：每次射击额外射出 2 支无限穿透箭矢（v5.8：各 25% 普通箭矢伤害，原 100%），与主箭成上下 30° 分散；
+            // 3 支箭都带「索敌」——未命中敌人的箭会在屏幕内拐弯追踪其他敌人（≤90° 弹道限制）
             if (bowPassive)
             {
                 for (int k = -1; k <= 1; k += 2)
@@ -347,7 +347,7 @@ namespace EmberCorridor
                     Vector2 d2 = new Vector2(Mathf.Cos(a), Mathf.Sin(a));
                     Projectile.Launch(def, origin, d2, false, dmgMul * (1f + bonus) * WeaponDatabase.BowMaxPassiveExtraDamageMul,
                         false, false, standingOn, splashMul, 1f, false, false, false, false, 1f, false,
-                        true, 1f, true);
+                        true, true);
                 }
             }
 

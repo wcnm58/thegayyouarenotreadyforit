@@ -8108,11 +8108,11 @@ namespace EmberCorridor.Tests
         }
 
         // ==================================================================
-        // 121. v5.6 弓箭满级被动：箭矢可无限穿透、主箭命中首个目标 150% 伤害；
-        //      每次射击额外射出 2 支无限穿透箭矢（各 100% 普通箭矢伤害），与主箭成上下 30° 分散
+        // 121. 弓箭满级被动：箭矢可无限穿透（所有目标按箭矢自身伤害结算，v5.8 移除首目标 150%）；
+        //      每次射击额外射出 2 支无限穿透箭矢（v5.8：各 25% 普通箭矢伤害，原 100%），与主箭成上下 30° 分散
         // ==================================================================
         [UnityTest]
-        public IEnumerator Bow_MaxPassive_InfinitePierce_FirstHit150_ExtraArrows30Deg()
+        public IEnumerator Bow_MaxPassive_InfinitePierce_ExtraArrows25Percent_30Deg()
         {
             yield return Boot();
             yield return StartCleanLevel(0);
@@ -8125,10 +8125,11 @@ namespace EmberCorridor.Tests
             Assert.IsNotNull(velField, "应能读取投掷物初速度 _velocity");
 
             WeaponDef bow = WeaponDatabase.Guns[0];
-            Assert.AreEqual(1.5f, WeaponDatabase.BowMaxPassiveFirstHitMul, 0.0001f, "主箭首目标 150%");
             Assert.AreEqual(30f, WeaponDatabase.BowMaxPassiveSpreadDeg, 0.0001f, "额外箭矢与主箭成上下 30°");
             Assert.AreEqual(2f, WeaponDatabase.BowMaxPassiveExtraCount, 0.0001f, "额外 2 支箭矢");
-            Assert.AreEqual(1f, WeaponDatabase.BowMaxPassiveExtraDamageMul, 0.0001f, "额外箭矢 100% 伤害");
+            Assert.AreEqual(0.25f, WeaponDatabase.BowMaxPassiveExtraDamageMul, 0.0001f, "v5.8：额外箭矢只造成原箭矢 25% 伤害（原 100%）");
+            Assert.IsNull(typeof(Projectile).GetProperty("FirstHitDamageMul"), "v5.8：已移除「首个目标 150%」机制");
+            Assert.IsNull(typeof(WeaponDatabase).GetField("BowMaxPassiveFirstHitMul"), "v5.8：首目标倍率常量已移除");
 
             // ---- 1) 未满级对照：只射 1 支普通箭，命中首个目标即停止 ----
             MovePlayerAway(6f);
@@ -8152,7 +8153,6 @@ namespace EmberCorridor.Tests
             Projectile[] lv1Shots = Object.FindObjectsOfType<Projectile>();
             Assert.AreEqual(1, lv1Shots.Length, "未满级弓箭每次只射 1 支箭");
             Assert.IsFalse(lv1Shots[0].IsInfinitePierce, "未满级弓箭不无限穿透");
-            Assert.AreEqual(1f, lv1Shots[0].FirstHitDamageMul, 0.0001f);
             yield return new WaitForSeconds(0.6f);
             Assert.AreEqual(500f - bow.damage, first0.Health.currentHp, 0.05f, "未满级：首目标吃普通 6 伤害");
             Assert.AreEqual(500f, second0.Health.currentHp, 0.05f, "未满级：箭矢停在首个目标，不会打到后面的敌人");
@@ -8186,20 +8186,21 @@ namespace EmberCorridor.Tests
             Assert.AreEqual(-30f, sorted[0] - sorted[1], 0.02f, "下方额外箭矢与主箭成 −30°");
             Assert.AreEqual(30f, sorted[2] - sorted[1], 0.02f, "上方额外箭矢与主箭成 +30°");
 
-            // 三支箭都无限穿透；主箭首目标 150%，额外箭矢 100%（伤害等于普通箭矢）
+            // 三支箭都无限穿透；主箭 100% 普通伤害，额外两支箭矢各 25% 普通伤害（v5.8）；不再有首目标 150%
             float expectBowDmg = bow.damage * meta.WeaponDamageMultiplier(0);   // 6 × 1.54 = 9.24
+            float expectExtraDmg = expectBowDmg * WeaponDatabase.BowMaxPassiveExtraDamageMul;   // 9.24 × 0.25 = 2.31
             int mainIdx = System.Array.IndexOf(angs, sorted[1]);
             for (int i = 0; i < 3; i++)
             {
                 Assert.IsTrue(shots[i].IsInfinitePierce, "满级被动下 3 支箭都应无限穿透");
-                Assert.AreEqual(expectBowDmg, shots[i].Damage, 0.01f, "3 支箭的基础伤害相同（10 级 ×1.54 = 9.24）");
-                Assert.AreEqual(i == mainIdx ? 1.5f : 1f, shots[i].FirstHitDamageMul, 0.0001f,
-                    i == mainIdx ? "主箭命中首个目标 150%" : "额外箭矢首目标也按 100%（不再 150%）");
+                Assert.IsTrue(shots[i].IsBowHoming, "满级被动下 3 支箭都带索敌");
+                Assert.AreEqual(i == mainIdx ? expectBowDmg : expectExtraDmg, shots[i].Damage, 0.01f,
+                    i == mainIdx ? "主箭伤害 = 普通箭矢 100%（9.24）" : "额外箭矢伤害 = 普通箭矢 25%（2.31）");
             }
             foreach (Projectile sht in shots) Object.Destroy(sht.gameObject);
             yield return null;
 
-            // ---- 3) 实战：主箭无限穿透 4 个目标，首个目标 150%、后续 100% ----
+            // ---- 3) 实战：主箭无限穿透 4 个目标，所有目标都按 100% 普通伤害结算（v5.8 移除首目标 150%）----
             Enemy.DestroyAll();
             yield return null;
             Enemy[] line = new Enemy[4];
@@ -8227,15 +8228,13 @@ namespace EmberCorridor.Tests
                 float a = Mathf.Abs(Mathf.Atan2(v.y, v.x) * Mathf.Rad2Deg);
                 if (a < bestMidAng) { bestMidAng = a; mainArrow3 = shots3[i]; }
             }
-            Assert.IsTrue(mainArrow3 != null && mainArrow3.IsInfinitePierce && mainArrow3.FirstHitDamageMul > 1.4f, "应取到中间主箭");
+            Assert.IsTrue(mainArrow3 != null && mainArrow3.IsInfinitePierce && mainArrow3.IsBowHoming, "应取到中间主箭");
             foreach (Projectile sp in shots3)
                 if (sp != mainArrow3) { sp.gameObject.SetActive(false); Object.Destroy(sp.gameObject); }
             yield return new WaitForSeconds(0.8f);
-            Assert.AreEqual(500f - expectBowDmg * 1.5f, line[0].Health.currentHp, 0.05f,
-                "主箭命中首个目标 150% 伤害 = 9.24 × 1.5 = 13.86");
-            for (int i = 1; i < 4; i++)
+            for (int i = 0; i < 4; i++)
                 Assert.AreEqual(500f - expectBowDmg, line[i].Health.currentHp, 0.05f,
-                    "第 " + (i + 1) + " 个被穿透的目标按普通伤害 9.24 结算（无限穿透，不衰减）");
+                    "第 " + (i + 1) + " 个被穿透的目标都按普通伤害 9.24 结算（v5.8：首个目标不再 150%，无限穿透不衰减）");
             foreach (Enemy e in line) Assert.IsTrue(e.IsAlive, "500 血的靶子不会被穿透箭击杀，确认箭矢穿过了全部 4 个目标");
 
             // ---- 4) 额外箭矢同样无限穿透（沿 +30° 路径排 3 个靶子）----
@@ -8271,8 +8270,8 @@ namespace EmberCorridor.Tests
             }
             yield return new WaitForSeconds(0.9f);
             for (int i = 0; i < 3; i++)
-                Assert.AreEqual(500f - expectBowDmg, trail[i].Health.currentHp, 0.05f,
-                    "额外箭矢也应无限穿透：第 " + (i + 1) + " 个目标吃普通 100% 伤害（不是 150%）");
+                Assert.AreEqual(500f - expectExtraDmg, trail[i].Health.currentHp, 0.05f,
+                    "额外箭矢也应无限穿透：第 " + (i + 1) + " 个目标吃 25% 普通伤害（9.24 × 0.25 = 2.31）");
         }
 
 
@@ -8370,7 +8369,7 @@ namespace EmberCorridor.Tests
             System.Func<Vector2, Vector2, Projectile> LaunchHoming = (origin, dir) =>
                 Projectile.Launch(bow, origin, dir, false, 1f,
                     false, false, null, 1f, 1f, false, false, false, false, 1f, false,
-                    true, 1.5f, true);
+                    true, true);
 
             // ---- a) 初始弹道（水平向右）上无敌人、上方有敌人 → 箭矢拐弯向上命中（弧线索敌）----
             Vector2 o1 = new Vector2(8f, 1.6f);
@@ -8390,7 +8389,7 @@ namespace EmberCorridor.Tests
             }
             Assert.Greater(maxTurnZ, 3f, "箭矢应拐弯（弹体朝向偏离初始弹道，实际最大 " + maxTurnZ.ToString("0.0") + "°）");
             Assert.LessOrEqual(maxTurnZ, 90.01f, "拐弯角度不应超过 90°");
-            Assert.AreEqual(500f - bow.damage * 1.5f, above.Health.currentHp, 0.05f, "拐弯命中首个目标按 150% 伤害结算（6 × 1.5 = 9）");
+            Assert.AreEqual(500f - bow.damage, above.Health.currentHp, 0.05f, "拐弯命中目标按普通 100% 伤害结算（6；v5.8 首目标不再 150%）");
             if (a != null) Object.Destroy(a.gameObject);
 
             // ---- b) 只有身后敌（夹角 > 90°）：按 90° 边界方向直线飞出屏幕，不命中身后敌人 ----
@@ -8423,8 +8422,8 @@ namespace EmberCorridor.Tests
             yield return null;
             Projectile c = LaunchHoming(o3, Vector2.right);
             yield return new WaitForSeconds(0.8f);
-            Assert.AreEqual(500f - bow.damage * 1.5f, nearLineFar.Health.currentHp, 0.05f,
-                "应优先追踪离初始弹道更近（夹角最小）的敌人，即使它更远");
+            Assert.AreEqual(500f - bow.damage, nearLineFar.Health.currentHp, 0.05f,
+                "应优先追踪离初始弹道更近（夹角最小）的敌人，即使它更远（命中按普通 100% 伤害结算）");
             Assert.AreEqual(500f, farLineClose.Health.currentHp, 0.05f, "夹角更大的较近敌人不会被优先选中");
             if (c != null) Object.Destroy(c.gameObject);
 
@@ -8455,7 +8454,7 @@ namespace EmberCorridor.Tests
             yield return null;
             Projectile eArrow = LaunchHoming(o5, Vector2.right);
             yield return new WaitForSeconds(0.8f);
-            Assert.AreEqual(500f - bow.damage * 1.5f, firstHit.Health.currentHp, 0.05f, "初始弹道上的首个目标吃 150% 伤害");
+            Assert.AreEqual(500f - bow.damage, firstHit.Health.currentHp, 0.05f, "初始弹道上的目标吃普通 100% 伤害（6；v5.8 首目标不再 150%）");
             Assert.AreEqual(500f, offLine.Health.currentHp, 0.05f, "已命中过敌人后停止索敌，不会拐弯再打其他敌人");
         }
 

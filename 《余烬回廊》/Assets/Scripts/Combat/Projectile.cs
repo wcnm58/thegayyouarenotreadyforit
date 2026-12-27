@@ -67,9 +67,7 @@ namespace EmberCorridor
         private bool _stunSplash;                // 震爆 6 件：火炮溅射附带击退 + 眩晕
         private bool _pierce;                    // 贯通 6 件：火枪子弹贯穿
         private int _pierceLeft;                 // 还能再穿透几个敌人
-        private bool _infinitePierce;            // v5.6 弓箭满级被动：箭矢无限穿透（每个敌人只结算一次）
-        private float _firstHitDamageMul = 1f;   // v5.6：命中首个目标的伤害倍率（主箭 1.5；额外箭矢 / 普通箭 1）
-        private bool _firstHitDone;              // 是否已命中过首个目标
+        private bool _infinitePierce;            // 弓箭满级被动：箭矢无限穿透（每个敌人只结算一次）
         // ---- v5.7 弓箭满级被动「索敌」：未命中过敌人的箭矢在屏幕内自动拐弯追踪场内敌人 ----
         private bool _bowHoming;                 // 本发是否启用索敌
         private Vector2 _bowInitDir = Vector2.right;   // 初始发射方向（90° 限制与目标优先级的基准）
@@ -113,10 +111,8 @@ namespace EmberCorridor
         public ProjectileKind Kind { get { return _kind; } }
         public float Damage { get { return _damage; } }
         public bool IsFirework { get { return _kind == ProjectileKind.Firework; } }
-        /// <summary>v5.6：本发是否无限穿透（弓箭满级被动）。</summary>
+        /// <summary>本发是否无限穿透（弓箭满级被动）。</summary>
         public bool IsInfinitePierce { get { return _infinitePierce; } }
-        /// <summary>v5.6：本发命中首个目标的伤害倍率（主箭 1.5，其余 1）。</summary>
-        public float FirstHitDamageMul { get { return _firstHitDamageMul; } }
         /// <summary>本发已命中过的敌人数量（无限穿透 / 贯通时用于测试与诊断）。</summary>
         public int PiercedEnemyCount { get { return _hitEnemies.Count; } }
         /// <summary>v5.7：本发是否为弓箭满级被动索敌箭。</summary>
@@ -144,7 +140,7 @@ namespace EmberCorridor
             bool ice = false, bool chain = false, BreakablePlatform ignorePlat = null,
             float splashMul = 1f, float explodeRadiusMul = 1f, bool pierce = false, bool stunSplash = false, bool doubleBomb = false,
             bool fireworkBurn = false, float fireworkPathRadiusMul = 1f, bool fireworkSecondary = false,
-            bool infinitePierce = false, float firstHitDamageMul = 1f, bool bowHoming = false)
+            bool infinitePierce = false, bool bowHoming = false)
         {
             GameObject go = new GameObject(fromEnemy ? "EnemyProjectile" : ("Projectile_" + def.id));
             go.transform.position = new Vector3(origin.x, origin.y, 0f);
@@ -173,8 +169,6 @@ namespace EmberCorridor
             p._pierce = pierce;
             p._pierceLeft = pierce ? 3 : 0;
             p._infinitePierce = infinitePierce;
-            p._firstHitDamageMul = firstHitDamageMul > 0f ? firstHitDamageMul : 1f;
-            p._firstHitDone = false;
             p._bowHoming = bowHoming;
             p._bowInitDir = dir.sqrMagnitude > 0.0001f ? dir.normalized : Vector2.right;
             p._bowInitOrigin = origin;
@@ -706,15 +700,13 @@ namespace EmberCorridor
                 Enemy enemy = col.GetComponent<Enemy>();
                 if (enemy != null && enemy.IsAlive)
                 {
-                    // v5.6 弓箭满级被动：箭矢无限穿透（同一发对同一敌人只结算一次）；
-                    // 主箭首次命中目标按 FirstHitDamageMul（150%）结算，其余目标 / 额外箭矢按 100%
+                    // 弓箭满级被动：箭矢无限穿透（同一发对同一敌人只结算一次）；
+                    // v5.8：移除「首个目标 150%」——主箭与额外箭矢对所有命中目标一视同仁，按各自弹体伤害结算
                     if (_infinitePierce)
                     {
                         if (_hitEnemies.Contains(enemy)) continue;
                         _hitEnemies.Add(enemy);
-                        float hitMul = _firstHitDone ? 1f : _firstHitDamageMul;
-                        _firstHitDone = true;
-                        OnHitEnemy(enemy, pos, true, hitMul);
+                        OnHitEnemy(enemy, pos, true);
                         if (_dead) return true;
                         continue;
                     }
@@ -817,7 +809,7 @@ namespace EmberCorridor
             Kill();
         }
 
-        private void OnHitEnemy(Enemy enemy, Vector2 pos, bool piercing = false, float hitDamageMul = 1f)
+        private void OnHitEnemy(Enemy enemy, Vector2 pos, bool piercing = false)
         {
             if (_kind == ProjectileKind.Bomb)
             {
@@ -827,7 +819,7 @@ namespace EmberCorridor
             }
 
             float dirX = Mathf.Abs(_velocity.x) > 0.01f ? Mathf.Sign(_velocity.x) : 0f;
-            enemy.TakeDamage(_damage * Mathf.Max(0f, hitDamageMul), DamageSource.Gun, dirX);
+            enemy.TakeDamage(_damage, DamageSource.Gun, dirX);
             if (piercing)
             {
                 FlashEffect.Spawn(pos, _hitRadius + 0.16f, ColorFor(_kind, _fromEnemy), 0.12f);
